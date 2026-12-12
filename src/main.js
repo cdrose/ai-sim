@@ -9,6 +9,7 @@ import { Controls } from './ui/Controls.js';
 import { LossChart } from './ui/LossChart.js';
 import { ModelInspector } from './ui/ModelInspector.js';
 import { DebugConsole } from './ui/DebugConsole.js';
+import { Simulation } from './sim/Simulation.js';
 
 const canvas = document.getElementById('sim-canvas');
 
@@ -56,27 +57,6 @@ const makeTrainLogger = (label) => (s) => {
 Herbivore.agent.onTrainStep = makeTrainLogger('HERB');
 Predator.agent.onTrainStep  = makeTrainLogger('PRED');
 
-// Spawn a creature near an existing one of the same type (if any exist),
-// otherwise fall back to a random position. Keeps populations spatially
-// cohesive rather than scattering randomly across the world.
-function spawnNear(CreatureClass, existing, world, spreadTiles = 40) {
-  if (existing.length > 0) {
-    const parent = existing[Math.floor(Math.random() * existing.length)];
-    const spread = spreadTiles * world.tileSize;
-    const x = Math.max(0, Math.min((world.gridW - 1) * world.tileSize,
-      parent.pos.x + (Math.random() - 0.5) * 2 * spread));
-    const y = Math.max(0, Math.min((world.gridH - 1) * world.tileSize,
-      parent.pos.y + (Math.random() - 0.5) * 2 * spread));
-    return new CreatureClass(x, y, world);
-  }
-  return new CreatureClass(
-    Math.random() * world.gridW * world.tileSize,
-    Math.random() * world.gridH * world.tileSize,
-    world
-  );
-}
-
-
 let simPaused   = false;
 let stepOnce    = false;
 
@@ -87,16 +67,8 @@ debugConsole.onStep = () => {
   stepOnce = true;
 };
 
-for (let i = 0; i < 70; i++) {
-  const x = Math.random() * gridW * TILE_SIZE;
-  const y = Math.random() * gridH * TILE_SIZE;
-  world.addCreature(new Herbivore(x, y, world));
-}
-for (let i = 0; i < 16; i++) {
-  const x = Math.random() * gridW * TILE_SIZE;
-  const y = Math.random() * gridH * TILE_SIZE;
-  world.addCreature(new Predator(x, y, world));
-}
+const sim = new Simulation(world);
+sim.populate();
 
 controls.wireAgents(Herbivore.agent, Predator.agent);
 
@@ -116,9 +88,7 @@ async function loop(now) {
   if (shouldTick) {
     const dt = Math.min(rawDt * simSpeed, 0.1);
 
-    for (const creature of [...world.creatures]) {
-      if (creature.alive) creature.think();
-    }
+    sim.tick(dt);
 
     // Fire-and-forget training; surface failures instead of dropping them
     for (const [label, agent] of [['HERB', Herbivore.agent], ['PRED', Predator.agent]]) {
@@ -136,22 +106,6 @@ async function loop(now) {
     if (Predator.agent.stepCount > chartedSteps.pred) {
       chartedSteps.pred = Predator.agent.stepCount;
       predChart.addLoss(Predator.agent.lastLoss);
-    }
-
-    world.step(dt);
-
-    world.creatures = world.creatures.filter(c => c.alive);
-
-    const herbs = world.creatures.filter(c => c.type === 'herbivore' && c.alive);
-    const preds = world.creatures.filter(c => c.type === 'predator' && c.alive);
-
-    if (herbs.length < 20) {
-      for (let i = 0; i < 20; i++)
-        world.addCreature(spawnNear(Herbivore, herbs, world));
-    }
-    if (preds.length < 5) {
-      for (let i = 0; i < 5; i++)
-        world.addCreature(spawnNear(Predator, preds, world));
     }
   }
 

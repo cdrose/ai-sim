@@ -1,4 +1,4 @@
-import { Creature } from './Creature.js';
+import { Creature, actionToward } from './Creature.js';
 import { DQNAgent } from '../ai/DQNAgent.js';
 import { DebugConsole } from '../ui/DebugConsole.js';
 
@@ -22,7 +22,13 @@ export const HERB_REWARDS = {
 };
 
 export class Herbivore extends Creature {
-  static agent = new DQNAgent({ gridSize: VIEW, numChannels: 5, numActions: 8, bufferSize: 20000 });
+  // Shared brain for the species, created on first use so the TF.js backend
+  // can be chosen before any model is built. Assign to replace it.
+  static _agent = null;
+  static get agent() {
+    return (this._agent ??= new DQNAgent({ gridSize: VIEW, numChannels: 5, numActions: 8, bufferSize: 20000 }));
+  }
+  static set agent(a) { this._agent = a; }
 
   constructor(x, y, world) {
     super(x, y, world);
@@ -41,16 +47,41 @@ export class Herbivore extends Creature {
 
   get hungry() { return this.energy < this.maxEnergy * HUNGRY_FRAC; }
 
-  // Distance (tiles) to the nearest food tile inside the observation window, or null.
-  _nearestFoodDist() {
-    let minDist = Infinity;
+  // Nearest food tile inside the observation window as { dx, dy, dist }, or null.
+  _nearestFood() {
+    let best = null;
     for (let dx = -VIEW_RADIUS; dx <= VIEW_RADIUS; dx++) {
       for (let dy = -VIEW_RADIUS; dy <= VIEW_RADIUS; dy++) {
         const tile = this.world.getTile(this.tileX + dx, this.tileY + dy);
-        if (tile && tile.food > 0) minDist = Math.min(minDist, Math.hypot(dx, dy));
+        if (tile && tile.food > 0) {
+          const dist = Math.hypot(dx, dy);
+          if (!best || dist < best.dist) best = { dx, dy, dist };
+        }
       }
     }
-    return minDist === Infinity ? null : minDist;
+    return best;
+  }
+
+  _nearestFoodDist() { return this._nearestFood()?.dist ?? null; }
+
+  // Hand-written reference policy (used as a baseline, never for training):
+  // flee a predator within 3 tiles, otherwise walk to the nearest visible
+  // food when hungry, otherwise wander.
+  heuristicAction() {
+    let threat = null;
+    for (const c of this.world.creatures) {
+      if (c.type !== 'predator' || !c.alive) continue;
+      const dx = c.tileX - this.tileX, dy = c.tileY - this.tileY;
+      const d = Math.hypot(dx, dy);
+      if (d <= 3 && (!threat || d < threat.d)) threat = { dx, dy, d };
+    }
+    let a = -1;
+    if (threat) a = actionToward(-threat.dx, -threat.dy);
+    else if (this.hungry) {
+      const food = this._nearestFood();
+      if (food) a = actionToward(food.dx, food.dy);
+    }
+    return a >= 0 ? a : Math.floor(Math.random() * 8);
   }
 
   potential() {
@@ -71,6 +102,7 @@ export class Herbivore extends Creature {
       tile.foodTimer = 0;
       this.energy = Math.min(this.maxEnergy, this.energy + 30);
       reward += R.eat * hungerFactor;
+      this.world.onEvent?.('eat', this);
       DebugConsole.log('EVENT',
         `HERB ate food  +${(R.eat * hungerFactor).toFixed(2)}  ` +
         `energy:${this.energy.toFixed(0)}  tile:(${this.tileX},${this.tileY})`);

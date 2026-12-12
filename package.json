@@ -7,7 +7,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "train": "node scripts/train.mjs"
   },
   "dependencies": {
     "@tensorflow/tfjs": "^4.22.0"
@@ -16,5 +17,11 @@
     "jsdom": "^29.1.1",
     "vite": "^6.4.2",
     "vitest": "^4.1.5"
+  },
+  "optionalDependencies": {
+    "@tensorflow/tfjs-node": "^4.22.0"
+  },
+  "allowScripts": {
+    "@tensorflow/tfjs-node@4.22.0": true
   }
 }

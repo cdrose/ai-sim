@@ -1,7 +1,13 @@
 import { Vec2 } from '../utils/Vec2.js';
 
 // 8 absolute world directions: N, NE, E, SE, S, SW, W, NW
-const DIR_OFFSETS = [[0,-1],[1,-1],[1,0],[1,1],[0,1],[-1,1],[-1,0],[-1,-1]];
+export const DIR_OFFSETS = [[0,-1],[1,-1],[1,0],[1,1],[0,1],[-1,1],[-1,0],[-1,-1]];
+
+// Action index for a step of (sign(dx), sign(dy)), or -1 for no movement.
+export function actionToward(dx, dy) {
+  const sx = Math.sign(dx), sy = Math.sign(dy);
+  return DIR_OFFSETS.findIndex(([ox, oy]) => ox === sx && oy === sy);
+}
 
 export class Creature {
   constructor(x, y, world) {
@@ -35,6 +41,8 @@ export class Creature {
     this._lastPotential = 0;    // shaping potential Φ(lastState)
     this.deathPenalty = -1.0;   // terminal reward when this creature dies
     this.deathCause = null;
+    this._pendingState = null;  // observed by beginDecision, awaiting commitDecision
+    this._pendingPotential = 0;
   }
 
   // Direction indicator for renderer — angle of last move in radians
@@ -112,6 +120,7 @@ export class Creature {
     if (!this.alive) return;
     this.alive = false;
     this.deathCause = cause;
+    this.world.onEvent?.('death', this, { cause });
     if (this.lastState !== null && this.agent) {
       // Φ(terminal) = 0, so the shaping term on the final step is −Φ(s).
       const reward = this.deathPenalty - this._lastPotential;
@@ -120,8 +129,13 @@ export class Creature {
     this.lastState = null;
   }
 
-  think() {
-    if (!this.alive || this.isMoving) return; // only decide when arrived at a tile
+  // Decision phase 1: if the creature has arrived at a tile, resolve the move
+  // that just finished (events, reward, transition) and observe the new state.
+  // Returns that state, or null when the creature is not ready to decide.
+  // Split from commitDecision so a simulation can batch every creature's
+  // action selection into one network call.
+  beginDecision() {
+    if (!this.alive || this.isMoving) return null;
 
     const agent = this.agent;
     // Resolve the outcome of the move that just finished first, so the
@@ -136,12 +150,28 @@ export class Creature {
       agent.remember(this.lastState, this.lastAction, eventReward + shaping, state, false);
     }
 
-    const numActions = (agent && agent.numActions) || 8;
-    const action = agent ? agent.selectAction(state) : Math.floor(Math.random() * numActions);
+    this._pendingState = state;
+    this._pendingPotential = potential;
+    return state;
+  }
 
-    this.lastState = state;
-    this._lastPotential = potential;
+  // Decision phase 2: act on the state observed by beginDecision.
+  commitDecision(action) {
+    if (!this.alive || this._pendingState === null) return;
+    this.lastState = this._pendingState;
+    this._lastPotential = this._pendingPotential;
     this.lastAction = action;
+    this._pendingState = null;
     this.applyAction(action);
+  }
+
+  think() {
+    const state = this.beginDecision();
+    if (state === null) return;
+    const numActions = (this.agent && this.agent.numActions) || 8;
+    const action = this.agent
+      ? this.agent.selectAction(state)
+      : Math.floor(Math.random() * numActions);
+    this.commitDecision(action);
   }
 }

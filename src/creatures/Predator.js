@@ -1,4 +1,4 @@
-import { Creature } from './Creature.js';
+import { Creature, actionToward } from './Creature.js';
 import { DQNAgent } from '../ai/DQNAgent.js';
 
 const VIEW = 13;                       // observation window (tiles)
@@ -20,7 +20,13 @@ export const PRED_REWARDS = {
 };
 
 export class Predator extends Creature {
-  static agent = new DQNAgent({ gridSize: VIEW, numChannels: 5, numActions: 8, bufferSize: 10000 });
+  // Shared brain for the species, created on first use so the TF.js backend
+  // can be chosen before any model is built. Assign to replace it.
+  static _agent = null;
+  static get agent() {
+    return (this._agent ??= new DQNAgent({ gridSize: VIEW, numChannels: 5, numActions: 8, bufferSize: 10000 }));
+  }
+  static set agent(a) { this._agent = a; }
 
   constructor(x, y, world) {
     super(x, y, world);
@@ -56,6 +62,16 @@ export class Predator extends Creature {
     return best ? { prey: best, dist: bestDist } : null;
   }
 
+  // Hand-written reference policy (used as a baseline, never for training):
+  // chase the nearest visible herbivore when hungry, otherwise wander.
+  heuristicAction() {
+    const nearest = this.hungry ? this._nearestVisiblePrey() : null;
+    const a = nearest
+      ? actionToward(nearest.prey.tileX - this.tileX, nearest.prey.tileY - this.tileY)
+      : -1;
+    return a >= 0 ? a : Math.floor(Math.random() * 8);
+  }
+
   potential() {
     if (!this.hungry) return 0;
     const nearest = this._nearestVisiblePrey();
@@ -76,6 +92,7 @@ export class Predator extends Creature {
         const attackProb = 1 / (1 + groupSize * 0.4);
         if (Math.random() < attackProb) {
           prey.die('eaten');
+          this.world.onEvent?.('kill', this);
           this.energy = Math.min(this.maxEnergy, this.energy + 80);
           reward += R.kill;
         } else {

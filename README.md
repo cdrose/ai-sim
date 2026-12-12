@@ -1,4 +1,4 @@
-"# AI-Sim
+# AI-Sim
 
 A browser-based 2D world simulation demonstrating **client-side AI inference and training** using TensorFlow.js. Published as a GitHub Page.
 
@@ -8,7 +8,7 @@ Two species of creatures live in a tile-based world rendered on Canvas 2D:
 - 🌿 **Herbivores** — seek food, flock with each other, flee predators
 - 🦊 **Predators** — hunt herbivores, hold territory
 
-Each species shares a **CNN brain** (TensorFlow.js) trained in-browser via **Deep Q-Network (DQN)**. Creatures perceive a 7×7 tile grid around them and learn which actions (move up/down/left/right/stay) maximise their rewards.
+Each species shares a **CNN brain** (TensorFlow.js) trained in-browser via **Deep Q-Network (DQN)**. Creatures perceive a 13×13 tile grid around them and learn which of 8 moves (N, NE, E, SE, S, SW, W, NW) maximise their rewards.
 
 ## Player controls
 
@@ -16,7 +16,6 @@ Use the sidebar toolbar to:
 - 🌱 Paint food sources
 - 🟩🟦🟥 Paint terrain (grass / water / danger zones)
 - Spawn or clear creature populations
-- Tune the **replay buffer size** (1 = online learning, 2000 = stable mini-batch RL)
 - Adjust simulation speed and exploration rate (epsilon)
 
 ## Tech stack
@@ -34,4 +33,26 @@ npm run dev       # local dev server
 npm run build     # production build → dist/
 ```
 
-Push to `main` to deploy automatically to GitHub Pages." 
+Push to `main` to deploy automatically to GitHub Pages.
+
+## Headless training
+
+`npm run train` runs the same simulation in Node with no rendering, far faster than real time,
+and prints behavioural metrics per minute of simulated time: herbivore eats, starvation and
+predation per creature-minute, predator kills, lifespans, ε, loss and Q-spread. Each window is
+also written to `runs/<name>.jsonl`.
+
+```bash
+npm run train -- --minutes 30                                    # train both species with DQN
+npm run train -- --herb dqn --pred heuristic --minutes 60 --seed 1
+npm run train -- --herb heuristic --pred heuristic --backend cpu  # hand-written reference policy
+npm run train -- --herb random --pred random --backend cpu        # floor baseline
+```
+
+Training needs the native backend, `@tensorflow/tfjs-node` (an optional dependency). If npm
+blocked its install script, approve it once with
+`npm install-scripts approve @tensorflow/tfjs-node` and then `npm rebuild @tensorflow/tfjs-node`.
+Baselines don't use the network, so they run on `--backend cpu`.
+
+A herbivore must eat about 6 times a minute to survive (drain 3/s, 30 energy per food), and a
+predator needs about 1.1 kills a minute.

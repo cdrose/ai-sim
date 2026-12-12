@@ -23,6 +23,7 @@ export class DQNAgent {
     this.buffer = new ReplayBuffer(options.bufferSize ?? 10000);
     this.stepCount = 0;
     this.lastLoss = 0;
+    this.transitionsSinceTrain = 0; // lets a runner train at a fixed replay ratio
     this._training = false; // guard against concurrent async calls
     this.onTrainStep = null; // (stats) => void — wired by main.js for debug logging
   }
@@ -38,6 +39,22 @@ export class DQNAgent {
       return Math.floor(Math.random() * this.numActions);
     }
     return this.getGreedyAction(state);
+  }
+
+  // ε-greedy actions for many states with a single forward pass.
+  selectActions(states) {
+    const actions = new Array(states.length);
+    const greedyIdx = [];
+    for (let i = 0; i < states.length; i++) {
+      if (Math.random() < this.epsilon) actions[i] = Math.floor(Math.random() * this.numActions);
+      else greedyIdx.push(i);
+    }
+    if (greedyIdx.length > 0) {
+      const best = tf.tidy(() => this.brain.predict(
+        this._toTensor(greedyIdx.map(i => toArray(states[i])))).argMax(1).dataSync());
+      greedyIdx.forEach((i, k) => { actions[i] = best[k]; });
+    }
+    return actions;
   }
 
   getGreedyAction(state) {
@@ -58,6 +75,7 @@ export class DQNAgent {
       nextState: nextState ? toArray(nextState) : null,
       done,
     });
+    this.transitionsSinceTrain++;
   }
 
   async trainStep() {
