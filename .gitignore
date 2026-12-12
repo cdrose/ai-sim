@@ -1,0 +1,24 @@
+# Dependencies
+node_modules/
+
+# Build output (built and deployed by CI)
+dist/
+
+# Tool caches
+.vite/
+*.tsbuildinfo
+coverage/
+
+# Logs
+*.log
+npm-debug.log*
+
+# Environment / secrets
+.env
+.env.*
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
