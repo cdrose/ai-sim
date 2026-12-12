@@ -34,6 +34,28 @@ const hud = new HUD(document.getElementById('hud'));
 const controls = new Controls(document.getElementById('controls'), world);
 const herbChart = new LossChart(document.getElementById('chart-herb'), '🌿 Herb Loss', '#4caf50');
 const predChart = new LossChart(document.getElementById('chart-pred'), '🦊 Pred Loss', '#ff7043');
+// Behaviour charts: rates per living creature-minute, one point per window.
+// Dashed lines mark roughly what each species needs to break even on energy.
+const herbEatsChart = new LossChart(document.getElementById('chart-herb-eats'),
+  '🌿 Herb eats / min', '#4caf50', { digits: 1, minY: 0, refLine: { value: 6, label: 'survival' } });
+const predKillsChart = new LossChart(document.getElementById('chart-pred-kills'),
+  '🦊 Pred kills / min', '#ff7043', { digits: 1, minY: 0, refLine: { value: 1.1, label: 'survival' } });
+const behaviourStats = document.getElementById('behaviour-stats');
+const METRICS_WINDOW_SEC = 30;
+const fmtLife = (s) => (s == null ? '—' : `${s.toFixed(0)}s`);
+function renderBehaviourStats(sum, simTimeTotal) {
+  behaviourStats.innerHTML = `
+    <div class="stat">Sim time: <strong>${(simTimeTotal / 60).toFixed(1)} min</strong></div>
+    <div class="stat">🌿 eats/min <strong>${sum.herb.eatsPerMin.toFixed(1)}</strong>
+      · starved <strong>${sum.herb.starvedPerMin.toFixed(2)}</strong>
+      · eaten <strong>${sum.herb.eatenPerMin.toFixed(2)}</strong></div>
+    <div class="stat">🌿 lifespan <strong>${fmtLife(sum.herb.meanLifespan)}</strong>
+      · energy <strong>${(sum.herb.meanEnergy * 100).toFixed(0)}%</strong></div>
+    <div class="stat">🦊 kills/min <strong>${sum.pred.killsPerMin.toFixed(2)}</strong>
+      · lifespan <strong>${fmtLife(sum.pred.meanLifespan)}</strong></div>`;
+}
+let simTimeTotal = 0;
+
 const inspector = new ModelInspector(Herbivore.agent, Predator.agent);
 document.getElementById('btn-inspect').addEventListener('click', () => inspector.open());
 
@@ -89,6 +111,14 @@ async function loop(now) {
     const dt = Math.min(rawDt * simSpeed, 0.1);
 
     sim.tick(dt);
+    simTimeTotal += dt;
+    if (sim.metrics.time >= METRICS_WINDOW_SEC) {
+      const sum = sim.metrics.summary();
+      herbEatsChart.addLoss(sum.herb.eatsPerMin);
+      predKillsChart.addLoss(sum.pred.killsPerMin);
+      renderBehaviourStats(sum, simTimeTotal);
+      sim.metrics.reset();
+    }
 
     // Fire-and-forget training; surface failures instead of dropping them
     for (const [label, agent] of [['HERB', Herbivore.agent], ['PRED', Predator.agent]]) {
@@ -113,6 +143,8 @@ async function loop(now) {
   hud.update(world, Herbivore.agent, Predator.agent);
   herbChart.render();
   predChart.render();
+  herbEatsChart.render();
+  predKillsChart.render();
 
   requestAnimationFrame(loop);
 }

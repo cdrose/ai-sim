@@ -1,5 +1,10 @@
 export class LossChart {
-  constructor(canvas, label, color) {
+  // opts.digits: y-label precision; opts.refLine: {value, label} drawn dashed
+  // (e.g. the rate a creature needs to survive); opts.minY: floor of the y range.
+  constructor(canvas, label, color, opts = {}) {
+    this.digits = opts.digits ?? 3;
+    this.refLine = opts.refLine ?? null;
+    this.minY = opts.minY ?? null;
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.label = label;
@@ -39,6 +44,11 @@ export class LossChart {
       if (v < yMin) yMin = v;
       if (v > yMax) yMax = v;
     }
+    if (this.minY != null) yMin = Math.min(yMin, this.minY);
+    if (this.refLine) {
+      yMin = Math.min(yMin, this.refLine.value);
+      yMax = Math.max(yMax, this.refLine.value);
+    }
     if (yMax === yMin) yMax = yMin + 0.001;
 
     const PAD_L = 28, PAD_R = 4, PAD_T = 14, PAD_B = 14;
@@ -49,8 +59,8 @@ export class LossChart {
     ctx.fillStyle = '#555';
     ctx.font = '8px Segoe UI';
     ctx.textAlign = 'right';
-    ctx.fillText(yMax.toFixed(3), PAD_L - 2, PAD_T + 4);
-    ctx.fillText(yMin.toFixed(3), PAD_L - 2, PAD_T + plotH);
+    ctx.fillText(yMax.toFixed(this.digits), PAD_L - 2, PAD_T + 4);
+    ctx.fillText(yMin.toFixed(this.digits), PAD_L - 2, PAD_T + plotH);
     ctx.textAlign = 'left';
 
     // Axis line
@@ -61,7 +71,22 @@ export class LossChart {
     ctx.lineTo(PAD_L, PAD_T + plotH);
     ctx.stroke();
 
-    // Single loss line — x rescales so all history always fills the plot width
+    if (this.refLine) {
+      const ry = PAD_T + plotH - ((this.refLine.value - yMin) / (yMax - yMin)) * plotH;
+      ctx.strokeStyle = '#888';
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(PAD_L, ry);
+      ctx.lineTo(PAD_L + plotW, ry);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#888';
+      ctx.textAlign = 'right';
+      ctx.fillText(this.refLine.label, PAD_L + plotW, ry - 2);
+      ctx.textAlign = 'left';
+    }
+
+    // Single line — x rescales so all history always fills the plot width
     const n = history.length;
     ctx.strokeStyle = color;
     ctx.lineWidth = 1.5;
