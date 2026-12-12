@@ -2,48 +2,61 @@ import * as tf from '@tensorflow/tfjs';
 import { Brain } from './Brain.js';
 import { ReplayBuffer } from './ReplayBuffer.js';
 
+// States are passed around as flat Float32Arrays in HWC order
+// (gridSize × gridSize × numChannels). Tensors are only created inside
+// selectAction / trainStep and are always disposed there.
+const toArray = (s) => (s instanceof Float32Array ? s : Float32Array.from(s.dataSync()));
+
 export class DQNAgent {
   constructor(options = {}) {
-    this.gridSize = options.gridSize || 7;
-    this.numActions = options.numActions || 8;
-    this.gamma = options.gamma || 0.95;
-    this.epsilon = options.epsilon || 1.0;
-    this.epsilonMin = options.epsilonMin || 0.1;
-    this.epsilonDecay = options.epsilonDecay || 0.9995;
-    this.batchSize = options.batchSize || 32;
-    this.targetSyncInterval = options.targetSyncInterval || 500;
-    this.brain = new Brain(this.gridSize, this.numActions, options.numChannels || 5);
-    this.buffer = new ReplayBuffer(options.bufferSize || 10000);
+    this.gridSize = options.gridSize ?? 7;
+    this.numActions = options.numActions ?? 8;
+    this.numChannels = options.numChannels ?? 5;
+    this.gamma = options.gamma ?? 0.95;
+    this.epsilon = options.epsilon ?? 1.0;
+    this.epsilonMin = options.epsilonMin ?? 0.1;
+    this.epsilonDecay = options.epsilonDecay ?? 0.9995;
+    this.batchSize = options.batchSize ?? 32;
+    this.targetSyncInterval = options.targetSyncInterval ?? 500;
+    this.stateSize = this.gridSize * this.gridSize * this.numChannels;
+    this.brain = new Brain(this.gridSize, this.numActions, this.numChannels);
+    this.buffer = new ReplayBuffer(options.bufferSize ?? 10000);
     this.stepCount = 0;
     this.lastLoss = 0;
     this._training = false; // guard against concurrent async calls
     this.onTrainStep = null; // (stats) => void — wired by main.js for debug logging
   }
 
-  selectAction(stateTensor) {
+  _toTensor(states) {
+    const data = new Float32Array(states.length * this.stateSize);
+    states.forEach((s, i) => { if (s) data.set(s, i * this.stateSize); }); // null → zeros
+    return tf.tensor4d(data, [states.length, this.gridSize, this.gridSize, this.numChannels]);
+  }
+
+  selectAction(state) {
     if (Math.random() < this.epsilon) {
       return Math.floor(Math.random() * this.numActions);
     }
-    return this.getGreedyAction(stateTensor);
+    return this.getGreedyAction(state);
   }
 
-  getGreedyAction(stateTensor) {
+  getGreedyAction(state) {
     return tf.tidy(() => {
-      const qValues = this.brain.predict(stateTensor);
+      const qValues = this.brain.predict(this._toTensor([toArray(state)]));
       return qValues.argMax(1).dataSync()[0];
     });
   }
 
+  // `nextState` may be null when `done` is true (it is never evaluated).
+  // Rewards are stored unclipped: each creature's reward scale is designed so
+  // returns stay small, and the Huber loss bounds the gradient of large errors.
   remember(state, action, reward, nextState, done) {
-    // Clip rewards to [-1, 1] — bounds Q* to ~20 (= 1/1-γ) and keeps
-    // Bellman targets stable throughout training.
-    const clipped = Math.max(-1, Math.min(1, reward));
     this.buffer.push({
-      state: state.clone(),
+      state: toArray(state),
       action,
-      reward: clipped,
-      nextState: nextState.clone(),
-      done
+      reward,
+      nextState: nextState ? toArray(nextState) : null,
+      done,
     });
   }
 
@@ -54,17 +67,16 @@ export class DQNAgent {
     if (this.buffer.size < this.batchSize) return;
 
     this._training = true;
+    let states, nextStates, targets;
     try {
       const batch = this.buffer.sample(this.batchSize);
 
-      const states = tf.concat(batch.map(e => e.state));
-      const nextStates = tf.concat(batch.map(e => e.nextState));
+      states = this._toTensor(batch.map(e => e.state));
+      nextStates = this._toTensor(batch.map(e => e.nextState));
 
       const currentQsData = tf.tidy(() => this.brain.predict(states).arraySync());
       // Double DQN: online network selects the best next action, target network
-      // evaluates it. Breaks the max-bias feedback loop where the same network
-      // both picks and scores the next action, causing Q-values to overestimate
-      // and eventually collapse to uniform values.
+      // evaluates it.
       const nextQsOnlineData = tf.tidy(() => this.brain.predict(nextStates).arraySync());
       const nextQsTargetData = tf.tidy(() => this.brain.predictTarget(nextStates).arraySync());
 
@@ -73,35 +85,33 @@ export class DQNAgent {
       const qSpreadMean = currentQsData.reduce((acc, q) =>
         acc + Math.max(...q) - Math.min(...q), 0) / currentQsData.length;
 
-      // Food visibility: fraction of batch states that have at least one food tile visible.
-      // Channel 1 = food. Near 0% means food is never in the training buffer.
-      const nc = this.brain.numChannels;
-      const cellCount = this.gridSize * this.gridSize;
-      const statesFlat = states.dataSync();
+      // Food visibility: fraction of batch states with at least one food tile (channel 1).
+      const nc = this.numChannels;
       let foodVisibleCount = 0;
-      for (let b = 0; b < batch.length; b++) {
-        const offset = b * cellCount * nc;
-        for (let p = 0; p < cellCount; p++) {
-          if (statesFlat[offset + p * nc + 1] > 0) { foodVisibleCount++; break; }
+      for (const e of batch) {
+        for (let p = 1; p < e.state.length; p += nc) {
+          if (e.state[p] > 0) { foodVisibleCount++; break; }
         }
       }
       const foodVisibleFrac = foodVisibleCount / batch.length;
 
       for (let i = 0; i < batch.length; i++) {
         const { action, reward, done } = batch[i];
-        const bestNextAction = nextQsOnlineData[i].indexOf(Math.max(...nextQsOnlineData[i]));
-        const target = done ? reward : reward + this.gamma * nextQsTargetData[i][bestNextAction];
+        let target = reward;
+        if (!done) {
+          const nextOnline = nextQsOnlineData[i];
+          const bestNextAction = nextOnline.indexOf(Math.max(...nextOnline));
+          target += this.gamma * nextQsTargetData[i][bestNextAction];
+        }
         currentQsData[i][action] = target;
       }
 
-      const targets = tf.tensor2d(currentQsData);
+      targets = tf.tensor2d(currentQsData);
       const result = await this.brain.trainOnBatch(states, targets);
 
-      states.dispose();
-      nextStates.dispose();
-      targets.dispose();
-
-      if (this.epsilon > this.epsilonMin) this.epsilon *= this.epsilonDecay;
+      if (this.epsilon > this.epsilonMin) {
+        this.epsilon = Math.max(this.epsilonMin, this.epsilon * this.epsilonDecay);
+      }
       this.stepCount++;
       if (this.stepCount % this.targetSyncInterval === 0) this.brain.syncTargetModel();
       if (result?.history?.loss) this.lastLoss = result.history.loss[0];
@@ -121,7 +131,8 @@ export class DQNAgent {
           bufferMax:  this.buffer.maxSize,
           prioritySize: this.buffer.prioritySize,
           batchSize:  batch.length,
-          nPriority:  batch.filter(e => Math.abs(e.reward) >= 0.05).length,
+          nPriority:  batch.filter(e => Math.abs(e.reward) >= this.buffer.priorityThreshold).length,
+          nTerminal:  batch.filter(e => e.done).length,
           rewardMean: mean,
           rewardStd:  std,
           rewardMin:  Math.min(...rewards),
@@ -132,6 +143,9 @@ export class DQNAgent {
         });
       }
     } finally {
+      states?.dispose();
+      nextStates?.dispose();
+      targets?.dispose();
       this._training = false;
     }
   }

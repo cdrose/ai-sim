@@ -1,8 +1,26 @@
 import { Creature } from './Creature.js';
 import { DQNAgent } from '../ai/DQNAgent.js';
 
+const VIEW = 13;                       // observation window (tiles)
+const VIEW_RADIUS = Math.floor(VIEW / 2);
+const HUNGRY_FRAC = 0.8;               // hunts (and seeks prey) below this energy fraction
+
+// Reward scale. Rewards are not clipped, so these are the values the learner sees.
+// The kill is the main signal; there is deliberately no per-step reward for
+// merely being near prey, which made shadowing prey worth more than catching it.
+export const PRED_REWARDS = {
+  kill: 1.0,
+  missedAttack: -0.05,
+  death: -1.0,         // terminal: starved
+  crowd: -0.05,        // more than 2 other predators within 8 tiles
+  danger: -0.2,
+  // Potential Φ = shapingK × (shapingReach − distance to nearest visible prey), when hungry.
+  shapingK: 0.05,
+  shapingReach: 9,
+};
+
 export class Predator extends Creature {
-  static agent = new DQNAgent({ gridSize: 13, numChannels: 5, numActions: 8, bufferSize: 10000 });
+  static agent = new DQNAgent({ gridSize: VIEW, numChannels: 5, numActions: 8, bufferSize: 10000 });
 
   constructor(x, y, world) {
     super(x, y, world);
@@ -12,60 +30,66 @@ export class Predator extends Creature {
     this.energy = 150;
     this.moveDuration = 0.18; // ~5.5 tiles/second (faster than herbivore)
     this.agent = Predator.agent;
-    this.prevDistToPrey = null;
+    this.deathPenalty = PRED_REWARDS.death;
   }
 
   getState() {
-    return this.world.getLocalGrid(this.tileX, this.tileY, 13, 5, {
+    return this.world.getLocalGrid(this.tileX, this.tileY, VIEW, 5, {
       energyFraction: this.energy / this.maxEnergy,
     });
   }
 
+  get hungry() { return this.energy < this.maxEnergy * HUNGRY_FRAC; }
+
+  // Nearest living herbivore inside the observation window (by tile), or null.
+  _nearestVisiblePrey() {
+    let best = null;
+    let bestDist = Infinity;
+    for (const c of this.world.creatures) {
+      if (c.type !== 'herbivore' || !c.alive) continue;
+      const dx = c.tileX - this.tileX;
+      const dy = c.tileY - this.tileY;
+      if (Math.abs(dx) > VIEW_RADIUS || Math.abs(dy) > VIEW_RADIUS) continue;
+      const d = Math.hypot(dx, dy);
+      if (d < bestDist) { bestDist = d; best = c; }
+    }
+    return best ? { prey: best, dist: bestDist } : null;
+  }
+
+  potential() {
+    if (!this.hungry) return 0;
+    const nearest = this._nearestVisiblePrey();
+    return nearest ? PRED_REWARDS.shapingK * (PRED_REWARDS.shapingReach - nearest.dist) : 0;
+  }
+
   computeReward() {
+    const R = PRED_REWARDS;
     let reward = 0;
-    const hungry = this.energy < this.maxEnergy * 0.8;
 
-    const nearby = this.world.getCreaturesNear(this.pos.x, this.pos.y, 80);
-    const prey = nearby.filter(c => c.type === 'herbivore' && c.alive);
-
-    if (prey.length > 0 && hungry) {
-      const closest = prey.reduce((a, b) =>
-        a.pos.distTo(this.pos) < b.pos.distTo(this.pos) ? a : b
-      );
-      const currDist = closest.pos.distTo(this.pos);
-      const currDistTiles = currDist / this.world.tileSize; // convert to tile units
-
-      // Approach reward per tile arrival (tile-unit delta)
-      if (this.prevDistToPrey !== null) {
-        const delta = this.prevDistToPrey - currDistTiles;
-        reward += Math.max(-0.5, Math.min(0.5, delta * 0.5));
-      }
-      this.prevDistToPrey = currDistTiles;
-
-      reward += 0.3; // prey in range
-
-      // Attack range: within 1.5 tiles
-      if (currDist < this.world.tileSize * 1.5) {
-        const groupSize = this.world.getCreaturesNear(closest.pos.x, closest.pos.y, 50)
+    if (this.hungry) {
+      const nearest = this._nearestVisiblePrey();
+      // Attack range: within 1.5 tiles (pixel distance, prey may be mid-move)
+      if (nearest && nearest.prey.pos.distTo(this.pos) < this.world.tileSize * 1.5) {
+        const prey = nearest.prey;
+        const groupSize = this.world.getCreaturesNear(prey.pos.x, prey.pos.y, 50)
           .filter(c => c.type === 'herbivore' && c.alive).length;
         const attackProb = 1 / (1 + groupSize * 0.4);
         if (Math.random() < attackProb) {
-          closest.alive = false;
+          prey.die('eaten');
           this.energy = Math.min(this.maxEnergy, this.energy + 80);
-          reward += 5.0;
+          reward += R.kill;
         } else {
-          reward -= 0.1;
+          reward += R.missedAttack;
         }
       }
-    } else {
-      this.prevDistToPrey = null;
     }
 
-    const otherPreds = nearby.filter(c => c !== this && c.type === 'predator' && c.alive);
-    if (otherPreds.length > 2) reward -= 0.2;
+    const otherPreds = this.world.getCreaturesNear(this.pos.x, this.pos.y, 80)
+      .filter(c => c !== this && c.type === 'predator' && c.alive);
+    if (otherPreds.length > 2) reward += R.crowd;
 
-    const tile = this.world.getTileAt(this.pos.x, this.pos.y);
-    if (tile && tile.type === 2) reward -= 0.5;
+    const tile = this.world.getTile(this.tileX, this.tileY);
+    if (tile && tile.type === 2) reward += R.danger;
 
     return reward;
   }

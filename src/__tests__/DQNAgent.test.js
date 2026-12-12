@@ -15,11 +15,10 @@ function makeTinyAgent() {
 
 // Fills an agent's buffer with `count` identical synthetic experiences
 function fillBuffer(agent, count) {
-  const s = tf.zeros([1, agent.gridSize, agent.gridSize, agent.brain.numChannels]);
+  const s = new Float32Array(agent.stateSize);
   for (let i = 0; i < count; i++) {
     agent.remember(s, i % agent.numActions, Math.random() * 2 - 1, s, false);
   }
-  s.dispose();
 }
 
 describe('DQNAgent — training guard', () => {
@@ -131,5 +130,57 @@ describe('DQNAgent — training step side effects', () => {
         expect(weightsAfter[i][j]).toBeCloseTo(mainWeights[i][j], 5);
       }
     }
+  });
+});
+
+describe('DQNAgent — transitions', () => {
+  beforeAll(() => tf.ready());
+
+  test('rewards are stored unclipped', () => {
+    const agent = makeTinyAgent();
+    const s = new Float32Array(agent.stateSize);
+    agent.remember(s, 0, 3.5, s, false);
+    agent.remember(s, 0, -2.0, null, true);
+    expect(agent.buffer.buffer.map(e => e.reward)).toEqual([3.5, -2.0]);
+  });
+
+  test('terminal transitions with no next state train without error', async () => {
+    const agent = makeTinyAgent();
+    const s = new Float32Array(agent.stateSize);
+    for (let i = 0; i < 10; i++) agent.remember(s, 0, -1, null, true);
+    await agent.trainStep();
+    expect(agent.stepCount).toBe(1);
+  });
+
+  test('terminal target is the reward alone (no bootstrapped future value)', async () => {
+    const agent = new DQNAgent({
+      gridSize: 3, numChannels: 2, numActions: 3, bufferSize: 100, batchSize: 8,
+      gamma: 0.99,
+    });
+    const s = new Float32Array(agent.stateSize).fill(1);
+    for (let i = 0; i < 8; i++) agent.remember(s, 1, -1, null, true);
+    for (let i = 0; i < 300; i++) await agent.trainStep();
+    const q = tf.tidy(() => agent.brain.predict(agent._toTensor([s])).dataSync());
+    expect(q[1]).toBeCloseTo(-1, 1);
+  });
+
+  test('trainStep does not leak tensors', async () => {
+    const agent = makeTinyAgent();
+    fillBuffer(agent, 10);
+    await agent.trainStep(); // warm-up (optimizer creates its slot variables)
+    const before = tf.memory().numTensors;
+    await agent.trainStep();
+    await agent.trainStep();
+    expect(tf.memory().numTensors).toBe(before);
+  });
+
+  test('selectAction accepts a Float32Array state and does not leak', () => {
+    const agent = makeTinyAgent();
+    agent.epsilon = 0;
+    const before = tf.memory().numTensors;
+    const a = agent.selectAction(new Float32Array(agent.stateSize));
+    expect(a).toBeGreaterThanOrEqual(0);
+    expect(a).toBeLessThan(agent.numActions);
+    expect(tf.memory().numTensors).toBe(before);
   });
 });

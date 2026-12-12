@@ -46,7 +46,7 @@ const makeTrainLogger = (label) => (s) => {
   DebugConsole.log('TRAIN',
     `${label} step:${s.stepCount} loss:${s.loss.toFixed(4)} ε:${s.epsilon.toFixed(3)}\n` +
     `  buf:${s.bufferSize}/${s.bufferMax} (priority pool:${s.prioritySize})\n` +
-    `  batch(${s.batchSize}) priority:${s.nPriority} uniform:${s.batchSize - s.nPriority}\n` +
+    `  batch(${s.batchSize}) priority:${s.nPriority} terminal:${s.nTerminal}\n` +
     `  reward μ=${s.rewardMean.toFixed(3)} σ=${s.rewardStd.toFixed(3)} ` +
     `[${s.rewardMin.toFixed(2)}, ${s.rewardMax.toFixed(2)}]\n` +
     `  Q-spread:${s.qSpreadMean.toFixed(4)}  food-visible:${(s.foodVisibleFrac*100).toFixed(0)}%\n` +
@@ -102,6 +102,7 @@ controls.wireAgents(Herbivore.agent, Predator.agent);
 
 let lastTime = performance.now();
 let simSpeed = 1;
+const chartedSteps = { herb: 0, pred: 0 };
 
 controls.onSpeedChange = (s) => { simSpeed = s; };
 
@@ -119,13 +120,23 @@ async function loop(now) {
       if (creature.alive) creature.think();
     }
 
-    // Fire-and-forget training
-    Herbivore.agent?.trainStep();
-    Predator.agent?.trainStep();
+    // Fire-and-forget training; surface failures instead of dropping them
+    for (const [label, agent] of [['HERB', Herbivore.agent], ['PRED', Predator.agent]]) {
+      agent.trainStep().catch(err => {
+        console.error(`${label} trainStep failed`, err);
+        DebugConsole.log('WARN', `${label} trainStep failed: ${err.message}`);
+      });
+    }
 
-    // Feed loss values into charts
-    if (Herbivore.agent?.lastLoss) herbChart.addLoss(Herbivore.agent.lastLoss);
-    if (Predator.agent?.lastLoss)  predChart.addLoss(Predator.agent.lastLoss);
+    // Feed loss values into charts — once per completed training step, not per frame
+    if (Herbivore.agent.stepCount > chartedSteps.herb) {
+      chartedSteps.herb = Herbivore.agent.stepCount;
+      herbChart.addLoss(Herbivore.agent.lastLoss);
+    }
+    if (Predator.agent.stepCount > chartedSteps.pred) {
+      chartedSteps.pred = Predator.agent.stepCount;
+      predChart.addLoss(Predator.agent.lastLoss);
+    }
 
     world.step(dt);
 

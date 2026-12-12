@@ -1,9 +1,6 @@
 import { describe, test, expect, beforeAll } from 'vitest';
 import * as tf from '@tensorflow/tfjs';
-import { Herbivore } from '../creatures/Herbivore.js';
-
-// Herbivore imports DQNAgent → Brain → TF.js. The setup file has already
-// set the CPU backend, so model creation works in this environment.
+import { Herbivore, HERB_REWARDS } from '../creatures/Herbivore.js';
 
 // Builds a minimal world stub. All tile lookups return mutable objects
 // stored in a map so mutations (e.g. tile.food = 0) persist and can be
@@ -42,7 +39,6 @@ function makeHerbivore(world, energy = 50) {
   const h = new Herbivore(55, 55, world); // pixel pos → tileX=5, tileY=5
   h.energy = energy;
   h.maxEnergy = 100;
-  h._targetFood = null;
   return h;
 }
 
@@ -52,8 +48,7 @@ describe('Herbivore.computeReward', () => {
   test('eating food when hungry yields positive reward', () => {
     const world = makeWorld({ foodAtCreature: true });
     const h = makeHerbivore(world, 50); // 50 < 85 → hungry
-    const reward = h.computeReward();
-    expect(reward).toBeGreaterThan(0);
+    expect(h.computeReward()).toBeGreaterThan(0);
   });
 
   test('eating food when hungry consumes the tile', () => {
@@ -72,53 +67,72 @@ describe('Herbivore.computeReward', () => {
   });
 
   test('eating when energy is near-full caps restored energy at maxEnergy', () => {
-    // 75 < 85 so still hungry; 75 + 30 = 105 which would exceed maxEnergy
     const world = makeWorld({ foodAtCreature: true });
-    const h = makeHerbivore(world, 75);
+    const h = makeHerbivore(world, 75); // 75 + 30 would exceed maxEnergy
     h.computeReward();
     expect(h.energy).toBe(h.maxEnergy);
   });
 
   test('reward is higher when starving than when moderately hungry', () => {
-    const worldA = makeWorld({ foodAtCreature: true });
-    const worldB = makeWorld({ foodAtCreature: true });
-    const starving  = makeHerbivore(worldA, 10);  // very hungry — hungerFactor ≈ 1.9
-    const moderate  = makeHerbivore(worldB, 60);  // moderately hungry — hungerFactor = 1.4
+    const starving = makeHerbivore(makeWorld({ foodAtCreature: true }), 10);
+    const moderate = makeHerbivore(makeWorld({ foodAtCreature: true }), 60);
     expect(starving.computeReward()).toBeGreaterThan(moderate.computeReward());
   });
 
   test('no reward and no food consumption when sated', () => {
     const world = makeWorld({ foodAtCreature: true });
     const h = makeHerbivore(world, 95); // 95 > 85 → sated
-    const reward = h.computeReward();
-    expect(reward).toBe(0);
-    expect(world.getTile(5, 5).food).toBe(1); // tile untouched
+    expect(h.computeReward()).toBe(0);
+    expect(world.getTile(5, 5).food).toBe(1);
   });
 
   test('predator nearby incurs negative reward', () => {
-    const world = makeWorld({ predatorNearby: true });
-    const h = makeHerbivore(world, 50);
-    const reward = h.computeReward();
-    expect(reward).toBeLessThan(0);
-  });
-
-  test('approaching food from one tile away gives positive approach reward', () => {
-    const world = makeWorld();
-    // Place food one tile north of creature (tileX=5, tileY=4)
-    world.getTile(5, 4).food = 1;
-    const h = makeHerbivore(world, 50);
-    // Simulate: creature was 2 tiles away last step, now 1 tile away
-    // Lock target onto that specific tile with previous distance 2.0
-    h._targetFood = { tx: 5, ty: 4, dist: 2.0 };
-    const reward = h.computeReward();
-    // delta = 2.0 - 1.0 = 1.0 tile; reward += 1.0 * 0.5 = 0.5
-    expect(reward).toBeGreaterThan(0);
+    const h = makeHerbivore(makeWorld({ predatorNearby: true }), 50);
+    expect(h.computeReward()).toBeLessThan(0);
   });
 
   test('no food and no predator yields zero reward', () => {
+    const h = makeHerbivore(makeWorld(), 50);
+    expect(h.computeReward()).toBeCloseTo(0, 5);
+  });
+
+  test('eating outweighs any single step of shaping', () => {
+    const maxShapingStep = HERB_REWARDS.shapingK * Math.SQRT2; // one diagonal step closer
+    expect(HERB_REWARDS.eat).toBeGreaterThan(5 * maxShapingStep);
+  });
+});
+
+describe('Herbivore.potential (food-seeking shaping)', () => {
+  beforeAll(() => tf.ready());
+
+  test('is zero when no food is visible', () => {
+    expect(makeHerbivore(makeWorld(), 50).potential()).toBe(0);
+  });
+
+  test('is higher when nearer to visible food', () => {
     const world = makeWorld();
-    const h = makeHerbivore(world, 50);
-    const reward = h.computeReward();
-    expect(reward).toBeCloseTo(0, 1);
+    world.getTile(5, 1).food = 1; // 4 tiles north of (5,5)
+    const far = makeHerbivore(world, 50);
+    const near = makeHerbivore(world, 50);
+    near.tileY = 3; // 2 tiles from the food
+    expect(near.potential()).toBeGreaterThan(far.potential());
+  });
+
+  test('seeing food never lowers the potential below having none in view', () => {
+    const world = makeWorld();
+    world.getTile(11, 11).food = 1; // corner of the 13×13 view — farthest visible
+    expect(makeHerbivore(world, 50).potential()).toBeGreaterThan(0);
+  });
+
+  test('ignores food outside the observation window', () => {
+    const world = makeWorld();
+    world.getTile(5, 12).food = 1; // 7 tiles away — outside a 13×13 view
+    expect(makeHerbivore(world, 50).potential()).toBe(0);
+  });
+
+  test('is zero when sated', () => {
+    const world = makeWorld();
+    world.getTile(5, 4).food = 1;
+    expect(makeHerbivore(world, 95).potential()).toBe(0);
   });
 });

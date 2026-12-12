@@ -30,8 +30,11 @@ export class Creature {
     this.alive = true;
     this.brain = null;
     this.agent = null;
-    this.lastState = null;
+    this.lastState = null;      // Float32Array observed at the last decision
     this.lastAction = null;
+    this._lastPotential = 0;    // shaping potential Φ(lastState)
+    this.deathPenalty = -1.0;   // terminal reward when this creature dies
+    this.deathCause = null;
   }
 
   // Direction indicator for renderer — angle of last move in radians
@@ -73,7 +76,7 @@ export class Creature {
     if (!this.alive) return;
     this.age += dt;
     this.energy -= dt * (this.energyDrain || 2);
-    if (this.energy <= 0) { this.alive = false; return; }
+    if (this.energy <= 0) { this.die('starved'); return; }
 
     if (!this.isMoving) return;
 
@@ -93,24 +96,51 @@ export class Creature {
     }
   }
 
+  // Reward for events at the tile just arrived on (eating, attacking, terrain).
+  // May change the world (e.g. consume food), so it runs before the next observation.
   computeReward() { return 0; }
 
+  // Shaping potential Φ(s) of the current state. The learner receives
+  // γΦ(s') − Φ(s) on each step, which guides it toward goals without
+  // changing which policy is optimal (potential-based reward shaping).
+  // It must depend only on what the creature can observe.
+  potential() { return 0; }
+
+  // Kill this creature and record the terminal transition for its last action,
+  // so the learner sees that dying ends all future reward.
+  die(cause) {
+    if (!this.alive) return;
+    this.alive = false;
+    this.deathCause = cause;
+    if (this.lastState !== null && this.agent) {
+      // Φ(terminal) = 0, so the shaping term on the final step is −Φ(s).
+      const reward = this.deathPenalty - this._lastPotential;
+      this.agent.remember(this.lastState, this.lastAction, reward, null, true);
+    }
+    this.lastState = null;
+  }
+
   think() {
-    if (this.isMoving) return; // only decide when arrived at a tile
+    if (!this.alive || this.isMoving) return; // only decide when arrived at a tile
+
+    const agent = this.agent;
+    // Resolve the outcome of the move that just finished first, so the
+    // observation below reflects the world after it (e.g. food already eaten).
+    const eventReward = this.lastState !== null ? this.computeReward() : 0;
 
     const state = this.getState();
-    const numActions = (this.agent && this.agent.numActions) || 8;
-    const action = this.agent
-      ? this.agent.selectAction(state)
-      : Math.floor(Math.random() * numActions);
+    const potential = this.potential();
 
-    if (this.lastState !== null && this.agent) {
-      const reward = this.computeReward();
-      this.agent.remember(this.lastState, this.lastAction, reward, state, false);
+    if (this.lastState !== null && agent) {
+      const shaping = agent.gamma * potential - this._lastPotential;
+      agent.remember(this.lastState, this.lastAction, eventReward + shaping, state, false);
     }
 
-    if (this.lastState) this.lastState.dispose();
+    const numActions = (agent && agent.numActions) || 8;
+    const action = agent ? agent.selectAction(state) : Math.floor(Math.random() * numActions);
+
     this.lastState = state;
+    this._lastPotential = potential;
     this.lastAction = action;
     this.applyAction(action);
   }

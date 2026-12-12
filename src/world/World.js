@@ -1,4 +1,3 @@
-import * as tf from '@tensorflow/tfjs';
 import { Vec2 } from '../utils/Vec2.js';
 
 export const TileType = { GRASS: 0, WATER: 1, DANGER: 2 };
@@ -186,6 +185,8 @@ export class World {
     return this.creatures.filter(c => c.alive && c.pos.distTo(origin) <= radius);
   }
 
+  // Returns the creature's local view as a flat Float32Array in HWC order
+  // (gridSize × gridSize × numChannels), centred on (tileX, tileY).
   getLocalGrid(tileX, tileY, gridSize, numChannels = 5, options = {}) {
     const half = Math.floor(gridSize / 2);
     const data = new Float32Array(gridSize * gridSize * numChannels);
@@ -231,6 +232,6 @@ export class World {
       }
     }
 
-    return tf.tensor4d(data, [1, gridSize, gridSize, numChannels]);
+    return data;
   }
 }
