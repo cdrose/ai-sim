@@ -184,3 +184,27 @@ describe('DQNAgent — transitions', () => {
     expect(tf.memory().numTensors).toBe(before);
   });
 });
+
+describe('DQNAgent — per-second discounting', () => {
+  test('discount depends on transition duration, not decision count', () => {
+    const agent = new DQNAgent({ gridSize: 3, numChannels: 5, numActions: 8 });
+    expect(agent.discountFor(1)).toBeCloseTo(0.975, 6);
+    expect(agent.discountFor(0.5) ** 2).toBeCloseTo(agent.discountFor(1), 6);
+    agent.brain.dispose();
+  });
+
+  test('passing only gamma keeps a fixed per-decision discount', () => {
+    const agent = new DQNAgent({ gridSize: 3, numChannels: 5, numActions: 8, gamma: 0.9 });
+    expect(agent.discountFor(0.18)).toBe(0.9);
+    expect(agent.discountFor(2)).toBe(0.9);
+    agent.brain.dispose();
+  });
+
+  test('stored transitions carry their discount', () => {
+    const agent = new DQNAgent({ gridSize: 3, numChannels: 5, numActions: 8 });
+    const s = new Float32Array(45);
+    agent.remember(s, 0, 0, s, false, agent.discountFor(0.5));
+    expect(agent.buffer.sample(1)[0].discount).toBeCloseTo(0.975 ** 0.5, 6);
+    agent.brain.dispose();
+  });
+});

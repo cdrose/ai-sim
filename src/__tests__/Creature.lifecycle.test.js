@@ -9,6 +9,7 @@ import { Predator, PRED_REWARDS } from '../creatures/Predator.js';
 function fakeAgent({ action = 4 } = {}) {
   return {
     gamma: 0.95,
+    discountFor() { return 0.95; },
     numActions: 8,
     transitions: [],
     selectAction() { return action; },

@@ -88,7 +88,7 @@ Can each species learn its basic survival skill as well as the expert, in frozen
 
 **Next experiments**, one at a time, in this order. Each is re-evaluated against the gates above:
 
-1. [ ] **Discount horizon.** γ = 0.95 per *decision*, so the effective horizon is about 20 decisions: about 3.6 s for a predator (0.18 s per move) and about 10 s for a herbivore. Starvation, about 60–100 s away, is invisible to both, and searching for prey that isn't in view is barely worth anything. Fix: discount per second instead, γ_decision = γ_sec^moveDuration, with a horizon of about 30–60 s. This also keeps the horizon in seconds when a preset changes speeds.
+1. [x] **Discount horizon.** *Done 2026-12-14: kept. Predators improved (0.86 → 1.34 kills/min); herbivores showed no clear change. See the results log.* γ = 0.95 per *decision*, so the effective horizon is about 20 decisions: about 3.6 s for a predator (0.18 s per move) and about 10 s for a herbivore. Starvation, about 60–100 s away, is invisible to both, and searching for prey that isn't in view is barely worth anything. Fix: discount per second instead, γ_decision = γ_sec^moveDuration, with a horizon of about 30–60 s. This also keeps the horizon in seconds when a preset changes speeds.
 2. [ ] **Remove direct behaviour rewards** (see the hygiene list below). The predator `crowd` penalty fires whenever respawns place predators together.
 3. [ ] **Greedy loops.** If ε = 0 is still worse than ε = 0.05 after 1–2, check for oscillation when nothing is in view. Fix in the environment or observation rather than with a rule; memory ideas are in the backlog.
 4. [ ] **Predation noise in foraging.** Measure foraging learning with `random` predators, to separate foraging skill from deaths that no behaviour can avoid.
@@ -208,6 +208,26 @@ Not scheduled. Move an item into a stage only when that stage needs it.
 
 Newest first. Benchmarks are mean ± half-range over seeds, 20 sim-minutes unless stated. The runner records the
 mean of the last quarter of the windows, or the evaluation windows when there is an evaluation phase.
+
+### 2026-12-14: Experiment 1, discount per second (0.975/s) instead of 0.95 per decision
+
+Same presets, training seeds (11 and 12), length and settings as the first evaluation; only the
+discount changed. Frozen evaluation on seeds 21–23.
+Runs: `G-default-herbdqn`, `G-default-preddqn`; evaluations `gevd*`, `gevp*`.
+
+| test | before (per decision) | after (per second) | heuristic | expert |
+|---|---|---|---|---|
+| herbivore starved/min, ε = 0 | 0.42 ± 0.03 | 0.35 ± 0.09 | 0.29 | 0.17 |
+| herbivore starved/min, ε = 0.05 | 0.30 ± 0.02 | 0.44 ± 0.15 | | |
+| predator kills/min, ε = 0 | 0.86 ± 0.19 | **1.34 ± 0.32** | 2.07 | 2.65 |
+| predator starved/min, ε = 0 | 0.33 ± 0.05 | 0.20 ± 0.07 | 0.05 | 0.00 |
+
+Findings:
+
+- **Predators:** about 55% more kills and fewer starvations. A real improvement, but still well below the heuristic.
+- **Herbivores:** the changes are inside the spread, so no clear effect. Their training curve dipped mid-run (starved/min 0.15 at minute 42, then 0.43 at minute 54) while loss rose steadily.
+- **Kept:** the per-second discount is principled (the horizon is in seconds whatever the speeds), and it helps predators.
+- **Caveat:** each species was trained once (one training seed), so differences between training runs are not yet measured.
 
 ### 2026-12-14: First Stage 1 evaluation. All gates fail
 

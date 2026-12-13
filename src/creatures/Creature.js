@@ -149,8 +149,10 @@ export class Creature {
     const potential = this.potential();
 
     if (this.lastState !== null && agent) {
-      const shaping = agent.gamma * potential - this._lastPotential;
-      agent.remember(this.lastState, this.lastAction, eventReward + shaping, state, false);
+      // One decision spans one move, so discount over the move's duration.
+      const discount = agent.discountFor(this.moveDuration);
+      const shaping = discount * potential - this._lastPotential;
+      agent.remember(this.lastState, this.lastAction, eventReward + shaping, state, false, discount);
     }
 
     this._pendingState = state;

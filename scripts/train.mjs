@@ -24,6 +24,8 @@
 //   --train-every N     train one batch per N transitions  (default 4)
 //   --eps-decay F       per-batch ε decay                  (agent default 0.9995)
 //   --eps-min F         ε floor                            (agent default 0.1)
+//   --gamma-sec F       discount per simulated second      (agent default 0.975);
+//                       0 = classic fixed discount per decision (0.95)
 //   --grid WxH          world size in tiles                (default 120x80)
 //   --seed N            seed Math.random for repeatable worlds
 //   --backend B         node | cpu                         (default node; cpu is very slow)
@@ -56,6 +58,7 @@ const { values: opt } = parseArgs({
     'train-every': { type: 'string', default: '4' },
     'eps-decay': { type: 'string' },
     'eps-min': { type: 'string' },
+    'gamma-sec': { type: 'string' },
     grid: { type: 'string', default: '120x80' },
     seed: { type: 'string' },
     backend: { type: 'string', default: 'node' },
@@ -160,6 +163,9 @@ for (const [key, agent] of agents) {
   }
   if (opt['eps-decay'] !== undefined) agent.epsilonDecay = Number(opt['eps-decay']);
   if (opt['eps-min'] !== undefined) agent.epsilonMin = Number(opt['eps-min']);
+  if (opt['gamma-sec'] !== undefined) {
+    agent.gammaPerSecond = Number(opt['gamma-sec']) > 0 ? Number(opt['gamma-sec']) : null;
+  }
   trainStats[key] = { n: 0, loss: 0, qSpread: 0 };
   agent.onTrainStep = (s) => {
     const t = trainStats[key];

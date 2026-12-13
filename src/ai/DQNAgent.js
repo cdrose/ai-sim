@@ -12,6 +12,12 @@ export class DQNAgent {
     this.gridSize = options.gridSize ?? 7;
     this.numActions = options.numActions ?? 8;
     this.numChannels = options.numChannels ?? 5;
+    // Discounting is per second of simulated time by default, so the horizon is the
+    // same for fast and slow creatures: 0.975/s ≈ a 40 s horizon. Each transition
+    // is discounted by gammaPerSecond^(its duration). Passing only `gamma` (or
+    // gammaPerSecond: null) gives the classic fixed discount per decision.
+    this.gammaPerSecond = options.gammaPerSecond !== undefined ? options.gammaPerSecond
+      : (options.gamma !== undefined ? null : 0.975);
     this.gamma = options.gamma ?? 0.95;
     this.epsilon = options.epsilon ?? 1.0;
     this.epsilonMin = options.epsilonMin ?? 0.1;
@@ -64,16 +70,25 @@ export class DQNAgent {
     });
   }
 
+  // Discount for a transition lasting `seconds` of simulated time.
+  discountFor(seconds) {
+    return this.gammaPerSecond != null && seconds != null
+      ? this.gammaPerSecond ** seconds
+      : this.gamma;
+  }
+
   // `nextState` may be null when `done` is true (it is never evaluated).
+  // `discount` is the factor applied to the next state's value (see discountFor).
   // Rewards are stored unclipped: each creature's reward scale is designed so
   // returns stay small, and the Huber loss bounds the gradient of large errors.
-  remember(state, action, reward, nextState, done) {
+  remember(state, action, reward, nextState, done, discount = this.gamma) {
     this.buffer.push({
       state: toArray(state),
       action,
       reward,
       nextState: nextState ? toArray(nextState) : null,
       done,
+      discount,
     });
     this.transitionsSinceTrain++;
   }
@@ -114,12 +129,12 @@ export class DQNAgent {
       const foodVisibleFrac = foodVisibleCount / batch.length;
 
       for (let i = 0; i < batch.length; i++) {
-        const { action, reward, done } = batch[i];
+        const { action, reward, done, discount = this.gamma } = batch[i];
         let target = reward;
         if (!done) {
           const nextOnline = nextQsOnlineData[i];
           const bestNextAction = nextOnline.indexOf(Math.max(...nextOnline));
-          target += this.gamma * nextQsTargetData[i][bestNextAction];
+          target += discount * nextQsTargetData[i][bestNextAction];
         }
         currentQsData[i][action] = target;
       }
