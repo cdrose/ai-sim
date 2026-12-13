@@ -8,8 +8,17 @@
 //   npm run train -- --herb random --pred random --minutes 10         # floor baseline
 //
 // Options (sim time is in simulated seconds/minutes, not wall-clock):
-//   --herb, --pred      dqn | random | heuristic          (default dqn)
-//   --minutes N         simulated minutes to run           (default 30)
+//   --herb, --pred      dqn | random | heuristic | expert  (default dqn)
+//   --preset NAME       environment preset, see src/sim/presets.js (default 'default')
+//   --minutes N         simulated minutes to train/run     (default 30)
+//   --eval-minutes N    then freeze the DQN agents (no training, ε = --eval-eps)
+//                       and measure for N more minutes      (default 0)
+//   --eval-eps F        exploration during evaluation      (default 0)
+//   --herb-params JSON  override Herbivore.expertParams, e.g. '{"threatWeight":2}'
+//   --pred-params JSON  override Predator.expertParams
+//   --save              save trained weights to runs/models/NAME.<herb|pred>.json
+//   --load-herb FILE    start the herbivore network from saved weights
+//   --load-pred FILE    start the predator network from saved weights
 //   --window S          metrics window, simulated seconds  (default 60)
 //   --dt S              simulation timestep                (default 0.05)
 //   --train-every N     train one batch per N transitions  (default 4)
@@ -23,6 +32,7 @@
 import { parseArgs } from 'node:util';
 import {
   mkdirSync, writeFileSync, appendFileSync, existsSync, readdirSync, linkSync, copyFileSync,
+  readFileSync,
 } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
@@ -33,6 +43,14 @@ const { values: opt } = parseArgs({
     herb: { type: 'string', default: 'dqn' },
     pred: { type: 'string', default: 'dqn' },
     minutes: { type: 'string', default: '30' },
+    preset: { type: 'string', default: 'default' },
+    'eval-minutes': { type: 'string', default: '0' },
+    'eval-eps': { type: 'string', default: '0' },
+    'herb-params': { type: 'string' },
+    'pred-params': { type: 'string' },
+    save: { type: 'boolean', default: false },
+    'load-herb': { type: 'string' },
+    'load-pred': { type: 'string' },
     window: { type: 'string', default: '60' },
     dt: { type: 'string', default: '0.05' },
     'train-every': { type: 'string', default: '4' },
@@ -45,7 +63,9 @@ const { values: opt } = parseArgs({
   },
 });
 
-const totalSec = Number(opt.minutes) * 60;
+const trainSec = Number(opt.minutes) * 60;
+const evalSec = Number(opt['eval-minutes']) * 60;
+const totalSec = trainSec + evalSec;
 const windowSec = Number(opt.window);
 const dt = Number(opt.dt);
 const trainEvery = Number(opt['train-every']);
@@ -116,16 +136,28 @@ const { World } = await import('../src/world/World.js');
 const { Simulation } = await import('../src/sim/Simulation.js');
 const { Herbivore } = await import('../src/creatures/Herbivore.js');
 const { Predator } = await import('../src/creatures/Predator.js');
+const { getPreset, applyWorldPreset } = await import('../src/sim/presets.js');
 
+if (opt['herb-params']) Object.assign(Herbivore.expertParams, JSON.parse(opt['herb-params']));
+if (opt['pred-params']) Object.assign(Predator.expertParams, JSON.parse(opt['pred-params']));
+const preset = getPreset(opt.preset);
 const world = new World(gridW, gridH, 10);
+applyWorldPreset(world, preset);
 world.init();
-const sim = new Simulation(world, { policy: { herbivore: opt.herb, predator: opt.pred } });
+const sim = new Simulation(world, {
+  policy: { herbivore: opt.herb, predator: opt.pred }, config: preset.sim,
+});
 
 const agents = [];
 if (opt.herb === 'dqn') agents.push(['herb', Herbivore.agent]);
 if (opt.pred === 'dqn') agents.push(['pred', Predator.agent]);
 const trainStats = {};
 for (const [key, agent] of agents) {
+  const loadPath = opt[`load-${key}`];
+  if (loadPath) {
+    agent.brain.importWeights(JSON.parse(readFileSync(loadPath, 'utf8')));
+    console.log(`loaded ${key} weights from ${loadPath}`);
+  }
   if (opt['eps-decay'] !== undefined) agent.epsilonDecay = Number(opt['eps-decay']);
   if (opt['eps-min'] !== undefined) agent.epsilonMin = Number(opt['eps-min']);
   trainStats[key] = { n: 0, loss: 0, qSpread: 0 };
@@ -136,13 +168,15 @@ for (const [key, agent] of agents) {
 }
 sim.populate();
 
-const name = opt.name ?? `${opt.herb}-${opt.pred}-${opt.minutes}m${opt.seed !== undefined ? `-s${opt.seed}` : ''}`;
+const name = opt.name ?? `${opt.preset}-${opt.herb}-${opt.pred}-${opt.minutes}m` +
+  `${evalSec ? `+${opt['eval-minutes']}e` : ''}${opt.seed !== undefined ? `-s${opt.seed}` : ''}`;
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const outPath = join(root, 'runs', `${name}.jsonl`);
 mkdirSync(dirname(outPath), { recursive: true });
 writeFileSync(outPath, '');
 
-console.log(`AI-Sim headless | herb:${opt.herb} pred:${opt.pred} | ${opt.minutes} sim-min, ` +
+console.log(`AI-Sim headless | preset ${opt.preset} | herb:${opt.herb} pred:${opt.pred} | ` +
+  `${opt.minutes} sim-min${evalSec ? ` + ${opt['eval-minutes']} eval (ε=${opt['eval-eps']})` : ''}, ` +
   `window ${windowSec}s, dt ${dt}, train every ${trainEvery} | grid ${gridW}x${gridH} | ` +
   `backend ${backendNote}${opt.seed !== undefined ? ` | seed ${opt.seed}` : ''}`);
 console.log(`results → ${outPath}\n`);
@@ -157,11 +191,32 @@ console.log('-'.repeat(header.length));
 const wallStart = performance.now();
 let wallWindow = wallStart;
 const allWindows = [];
+let phase = 'train';
+
+function saveWeights() {
+  if (!opt.save) return;
+  mkdirSync(join(root, 'runs', 'models'), { recursive: true });
+  for (const [key, agent] of agents) {
+    const p = join(root, 'runs', 'models', `${name}.${key}.json`);
+    writeFileSync(p, JSON.stringify({ ...agent.brain.exportWeights(), trainSteps: agent.stepCount }));
+    console.log(`saved ${key} weights → ${p}`);
+  }
+}
 
 while (sim.time < totalSec - 1e-9) {
+  if (phase === 'train' && evalSec > 0 && sim.time >= trainSec - 1e-9) {
+    phase = 'eval';
+    saveWeights();
+    for (const [, agent] of agents) {
+      agent.epsilon = agent.epsilonMin = Number(opt['eval-eps']);
+    }
+    sim.metrics.reset();
+    console.log(`-- evaluation: training frozen, ε = ${opt['eval-eps']} --`);
+  }
+
   sim.tick(dt);
 
-  for (const [, agent] of agents) {
+  if (phase === 'train') for (const [, agent] of agents) {
     while (agent.transitionsSinceTrain >= trainEvery) {
       agent.transitionsSinceTrain -= trainEvery;
       await agent.trainStep();
@@ -183,7 +238,7 @@ while (sim.time < totalSec - 1e-9) {
       };
       trainStats[key] = { n: 0, loss: 0, qSpread: 0 };
     }
-    const row = { simMinutes: sim.time / 60, ...m, agents: agentCols, simSpeed: speed };
+    const row = { simMinutes: sim.time / 60, phase, ...m, agents: agentCols, simSpeed: speed };
     allWindows.push(row);
     appendFileSync(outPath, JSON.stringify(row) + '\n');
 
@@ -198,24 +253,35 @@ while (sim.time < totalSec - 1e-9) {
   }
 }
 
-// Summary: mean of the last quarter of windows (the "converged" behaviour).
-const tail = allWindows.slice(-Math.max(1, Math.floor(allWindows.length / 4)));
+// Summary: the evaluation windows if there was an evaluation phase, otherwise
+// the mean of the last quarter of windows (the "converged" behaviour).
+const evalWindows = allWindows.filter(r => r.phase === 'eval');
+const tail = evalWindows.length ? evalWindows
+  : allWindows.slice(-Math.max(1, Math.floor(allWindows.length / 4)));
 const mean = (sel) => {
   const v = tail.map(sel).filter(x => x !== null && x !== undefined);
   return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
 };
 const summary = {
-  name, herb: opt.herb, pred: opt.pred, simMinutes: totalSec / 60, lastWindows: tail.length,
+  name, preset: opt.preset, herb: opt.herb, pred: opt.pred, seed: opt.seed ?? null,
+  trainMinutes: trainSec / 60, evalMinutes: evalSec / 60,
+  summarised: evalWindows.length ? 'eval' : 'last quarter', lastWindows: tail.length,
+  herbPopulation: mean(r => r.herb.population),
+  herbEnergy: mean(r => r.herb.meanEnergy),
+  herbDeathsPerMin: mean(r => r.herb.deathsPerMin),
   herbEatsPerMin: mean(r => r.herb.eatsPerMin),
   herbStarvedPerMin: mean(r => r.herb.starvedPerMin),
   herbEatenPerMin: mean(r => r.herb.eatenPerMin),
   herbLifespan: mean(r => r.herb.meanLifespan),
+  predPopulation: mean(r => r.pred.population),
   predKillsPerMin: mean(r => r.pred.killsPerMin),
+  predEnergy: mean(r => r.pred.meanEnergy),
   predStarvedPerMin: mean(r => r.pred.starvedPerMin),
   wallSeconds: (performance.now() - wallStart) / 1000,
 };
+if (phase === 'train') saveWeights();
 writeFileSync(join(root, 'runs', `${name}.summary.json`), JSON.stringify(summary, null, 2));
-console.log(`\nLast ${tail.length} window(s): herb eat/min ${f(summary.herbEatsPerMin)}, ` +
+console.log(`\n${summary.summarised} (${tail.length} window(s)): herb eat/min ${f(summary.herbEatsPerMin)}, ` +
   `starve/min ${f(summary.herbStarvedPerMin, 3)}, eaten/min ${f(summary.herbEatenPerMin, 3)}, ` +
   `life ${f(summary.herbLifespan, 1)}s | pred kill/min ${f(summary.predKillsPerMin)}, ` +
   `starve/min ${f(summary.predStarvedPerMin, 3)} | wall ${f(summary.wallSeconds, 0)}s`);

@@ -1,4 +1,4 @@
-import { Creature, actionToward } from './Creature.js';
+import { Creature, actionToward, cheb, DIR_OFFSETS } from './Creature.js';
 import { DQNAgent } from '../ai/DQNAgent.js';
 
 const VIEW = 13;                       // observation window (tiles)
@@ -28,6 +28,9 @@ export class Predator extends Creature {
   }
   static set agent(a) { this._agent = a; }
 
+  // Tunable weights for expertAction (see there).
+  static expertParams = { groupWeight: 1, shadowDist: 3 };
+
   constructor(x, y, world) {
     super(x, y, world);
     this.type = 'predator';
@@ -35,6 +38,8 @@ export class Predator extends Creature {
     this.maxEnergy = 150;
     this.energy = 150;
     this.moveDuration = 0.18; // ~5.5 tiles/second (faster than herbivore)
+    this.attackCooldown = 0;  // seconds before another attack after a miss (0 = every move)
+    this._cooldownLeft = 0;
     this.agent = Predator.agent;
     this.deathPenalty = PRED_REWARDS.death;
   }
@@ -72,17 +77,61 @@ export class Predator extends Creature {
     return a >= 0 ? a : Math.floor(Math.random() * 8);
   }
 
+  // Near-optimal hand-written benchmark, limited to the creature's own view.
+  //  - hungry: chase the visible herbivore with the best distance / catch-odds
+  //    trade-off (attack odds fall with the size of the prey's group);
+  //  - sated: stay within a few tiles of visible prey so the hunt starts at once
+  //    when hunger returns;
+  //  - no prey in view: explore with a persistent heading.
+  expertAction(params = Predator.expertParams) {
+    const { herbs } = this._scanView(VIEW_RADIUS);
+    if (herbs.length === 0) return this._exploreAction();
+    const P = params;
+
+    let target = null, bestCost = Infinity;
+    for (const h of herbs) {
+      let group = 0; // herbivores within 5 tiles of the prey, itself included (as in computeReward)
+      for (const o of herbs) if (Math.hypot(o.dx - h.dx, o.dy - h.dy) <= 5) group++;
+      const catchOdds = 1 / (1 + group * 0.4);
+      const cost = cheb(h.dx, h.dy) + P.groupWeight / catchOdds;
+      if (cost < bestCost) { bestCost = cost; target = h; }
+    }
+
+    const d = cheb(target.dx, target.dy);
+    if (this.hungry || d > P.shadowDist) {
+      const a = actionToward(target.dx, target.dy);
+      if (a >= 0) return a; // −1: prey on this very tile; any move keeps it within reach
+      return Math.floor(Math.random() * 8);
+    }
+
+    // Sated and close: drift around without closing in.
+    let best = -1, bestScore = -Infinity;
+    for (let a = 0; a < 8; a++) {
+      const [ox, oy] = DIR_OFFSETS[a];
+      if (!this._inBounds(ox, oy)) continue;
+      const nd = cheb(target.dx - ox, target.dy - oy);
+      const score = -Math.abs(nd - P.shadowDist) + Math.random() * 0.5;
+      if (score > bestScore) { bestScore = score; best = a; }
+    }
+    return best >= 0 ? best : this._exploreAction();
+  }
+
   potential() {
     if (!this.hungry) return 0;
     const nearest = this._nearestVisiblePrey();
     return nearest ? PRED_REWARDS.shapingK * (PRED_REWARDS.shapingReach - nearest.dist) : 0;
   }
 
+  step(dt) {
+    if (this._cooldownLeft > 0) this._cooldownLeft -= dt;
+    super.step(dt);
+  }
+
   computeReward() {
     const R = PRED_REWARDS;
     let reward = 0;
 
-    if (this.hungry) {
+    if (this.hungry && this._cooldownLeft <= 0) {
       const nearest = this._nearestVisiblePrey();
       // Attack range: within 1.5 tiles (pixel distance, prey may be mid-move)
       if (nearest && nearest.prey.pos.distTo(this.pos) < this.world.tileSize * 1.5) {
@@ -97,6 +146,7 @@ export class Predator extends Creature {
           reward += R.kill;
         } else {
           reward += R.missedAttack;
+          this._cooldownLeft = this.attackCooldown;
         }
       }
     }

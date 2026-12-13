@@ -2,7 +2,7 @@ import { Herbivore } from '../creatures/Herbivore.js';
 import { Predator } from '../creatures/Predator.js';
 import { Metrics } from './Metrics.js';
 
-export const POLICIES = ['dqn', 'random', 'heuristic'];
+export const POLICIES = ['dqn', 'random', 'heuristic', 'expert'];
 
 export const DEFAULT_SIM_CONFIG = {
   initialHerbs: 70,
@@ -12,6 +12,9 @@ export const DEFAULT_SIM_CONFIG = {
   minPreds: 5,
   respawnPreds: 5,
   spawnSpreadTiles: 40,
+  // Per-species property overrides applied to each new creature,
+  // e.g. { predator: { moveDuration: 0.4, attackCooldown: 1.5 } }
+  creatures: {},
 };
 
 // One simulation tick = decide (batched per shared agent) → advance the world
@@ -23,7 +26,8 @@ export class Simulation {
   constructor(world, options = {}) {
     this.world = world;
     this.config = { ...DEFAULT_SIM_CONFIG, ...options.config };
-    // Policy per species: 'dqn' (learning agent), 'random' or 'heuristic' (baselines)
+    // Policy per species: 'dqn' (learning agent), or the baselines 'random',
+    // 'heuristic' (simple rules) and 'expert' (near-optimal rules, same view as the learner)
     this.policy = { herbivore: 'dqn', predator: 'dqn', ...options.policy };
     for (const p of Object.values(this.policy)) {
       if (!POLICIES.includes(p)) throw new Error(`Unknown policy '${p}'`);
@@ -35,6 +39,7 @@ export class Simulation {
 
   spawn(CreatureClass, x, y) {
     const c = new CreatureClass(x, y, this.world);
+    Object.assign(c, this.config.creatures?.[c.type]);
     if (this.policy[c.type] !== 'dqn') c.agent = null; // baselines neither act nor learn via DQN
     this.world.addCreature(c);
     return c;
@@ -84,8 +89,9 @@ export class Simulation {
       creatures.forEach((c, i) => c.commitDecision(actions[i]));
     }
     for (const c of others) {
-      const action = this.policy[c.type] === 'heuristic' && c.heuristicAction
-        ? c.heuristicAction()
+      const p = this.policy[c.type];
+      const action = p === 'expert' && c.expertAction ? c.expertAction()
+        : p === 'heuristic' && c.heuristicAction ? c.heuristicAction()
         : Math.floor(Math.random() * 8);
       c.commitDecision(action);
     }

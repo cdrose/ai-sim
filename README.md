@@ -56,3 +56,34 @@ Baselines don't use the network, so they run on `--backend cpu`.
 
 A herbivore must eat about 6 times a minute to survive (drain 3/s, 30 energy per food), and a
 predator needs about 1.1 kills a minute.
+
+### Policies, presets and evaluation
+
+Each species can run `dqn`, `random`, `heuristic` (simple rules) or `expert` (near-optimal
+rules that see only the same 13×13 view and energy as the network, so they are a fair target).
+
+`--preset` picks an environment from `src/sim/presets.js`:
+
+| preset | pressure |
+|---|---|
+| `default` | baseline balance |
+| `scarce` | little food: foraging efficiency and competition |
+| `abundant` | plentiful food: predation is the main risk |
+| `crowded` | herbivore overpopulation |
+| `predators` | many hunters |
+| `evasion`, `herd` | predators only 1.25× faster and pause after a missed attack |
+| `pursuit` | equal speeds: alert herbivores can escape a lone predator |
+
+In the first five, predators are 2.8× faster than herbivores and retry a missed attack every
+move, so herbivore deaths are set by predator appetite and avoiding predators doesn't help.
+Use `pursuit` when escape and cooperation should matter.
+
+```bash
+# train 60 sim-minutes, save the weights, then measure 10 minutes greedily (no training, ε = 0)
+npm run train -- --preset pursuit --herb dqn --pred expert --minutes 60 --eval-minutes 10 --save
+# re-evaluate saved weights on another seed
+npm run train -- --herb dqn --pred expert --minutes 0 --eval-minutes 10 \
+  --load-herb runs/models/NAME.herb.json --seed 5
+# benchmark matrix (policies × presets × seeds) in parallel, with mean ± spread
+node scripts/bench.mjs --herb random,heuristic,expert --pred expert --preset default,pursuit --seeds 1,2,3
+```

@@ -9,6 +9,9 @@ export function actionToward(dx, dy) {
   return DIR_OFFSETS.findIndex(([ox, oy]) => ox === sx && oy === sy);
 }
 
+// Chebyshev distance: tiles to walk when diagonal moves cost the same as straight ones.
+export const cheb = (dx, dy) => Math.max(Math.abs(dx), Math.abs(dy));
+
 export class Creature {
   constructor(x, y, world) {
     this.world = world;
@@ -163,6 +166,45 @@ export class Creature {
     this.lastAction = action;
     this._pendingState = null;
     this.applyAction(action);
+  }
+
+  // What the creature can see: creatures of other kinds and food inside its
+  // view window, as offsets from its own tile. Expert policies use only this
+  // (plus their own energy), so they get exactly the information the learner gets.
+  _scanView(radius) {
+    const herbs = [], preds = [], foods = [];
+    for (const c of this.world.creatures) {
+      if (!c.alive || c === this) continue;
+      const dx = c.tileX - this.tileX, dy = c.tileY - this.tileY;
+      if (Math.abs(dx) > radius || Math.abs(dy) > radius) continue;
+      (c.type === 'herbivore' ? herbs : preds).push({ dx, dy, c });
+    }
+    for (let dx = -radius; dx <= radius; dx++) {
+      for (let dy = -radius; dy <= radius; dy++) {
+        const tile = this.world.getTile(this.tileX + dx, this.tileY + dy);
+        if (tile && tile.food > 0) foods.push({ dx, dy });
+      }
+    }
+    return { herbs, preds, foods };
+  }
+
+  _inBounds(dx, dy) {
+    const x = this.tileX + dx, y = this.tileY + dy;
+    return x >= 0 && x < this.world.gridW && y >= 0 && y < this.world.gridH;
+  }
+
+  // Exploration with a persistent heading (straight lines cover far more ground
+  // than a random walk); turns when blocked by the edge or occasionally at random.
+  _exploreAction(turnProb = 0.03) {
+    if (this._heading === undefined || Math.random() < turnProb) {
+      this._heading = Math.floor(Math.random() * 8);
+    }
+    for (let tries = 0; tries < 8; tries++) {
+      const [ox, oy] = DIR_OFFSETS[this._heading];
+      if (this._inBounds(ox, oy)) return this._heading;
+      this._heading = Math.floor(Math.random() * 8);
+    }
+    return this._heading;
   }
 
   think() {

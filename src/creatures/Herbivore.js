@@ -1,4 +1,4 @@
-import { Creature, actionToward } from './Creature.js';
+import { Creature, actionToward, cheb, DIR_OFFSETS } from './Creature.js';
 import { DQNAgent } from '../ai/DQNAgent.js';
 import { DebugConsole } from '../ui/DebugConsole.js';
 
@@ -29,6 +29,12 @@ export class Herbivore extends Creature {
     return (this._agent ??= new DQNAgent({ gridSize: VIEW, numChannels: 5, numActions: 8, bufferSize: 20000 }));
   }
   static set agent(a) { this._agent = a; }
+
+  // Tunable weights for expertAction (see there).
+  static expertParams = {
+    threatRadius: 7, threatWeight: 0.5, foodThreatWeight: 0.3,
+    contestedCost: 3, satedFoodWeight: 1, coverRadius: 2, coverWeight: 0.5,
+  };
 
   constructor(x, y, world) {
     super(x, y, world);
@@ -82,6 +88,55 @@ export class Herbivore extends Creature {
       if (food) a = actionToward(food.dx, food.dy);
     }
     return a >= 0 ? a : Math.floor(Math.random() * 8);
+  }
+
+  // Near-optimal hand-written benchmark, limited to the creature's own view.
+  // Scores each of the 8 moves:
+  //  - food: Chebyshev distance to a chosen food tile, preferring food that no
+  //    other visible herbivore is closer to and that is away from predators
+  //    (pursued even when not hungry, so it is next to food when hunger starts);
+  //  - danger: a steep penalty near visible predators (they are 2.8× faster,
+  //    so distance and being one of many targets are the only defences);
+  //  - cover: when a predator is visible, a bonus for being among other herbivores,
+  //    which lowers attack odds and makes it less likely to be the nearest target;
+  //  - no food or threat in view: explore with a persistent heading.
+  expertAction(params = Herbivore.expertParams) {
+    const { herbs, preds, foods } = this._scanView(VIEW_RADIUS);
+    const P = params;
+    const threat = (x, y) => {
+      let t = 0;
+      for (const p of preds) {
+        const d = Math.hypot(x - p.dx, y - p.dy);
+        if (d < P.threatRadius) t += (P.threatRadius - d) ** 2;
+      }
+      return t;
+    };
+
+    let target = null, bestCost = Infinity;
+    for (const f of foods) {
+      const mine = cheb(f.dx, f.dy);
+      const contested = herbs.some(h => cheb(f.dx - h.dx, f.dy - h.dy) < mine);
+      const cost = mine + (contested ? P.contestedCost : 0) + P.foodThreatWeight * threat(f.dx, f.dy);
+      if (cost < bestCost) { bestCost = cost; target = f; }
+    }
+    if (!target && preds.length === 0) return this._exploreAction();
+
+    let best = -1, bestScore = -Infinity;
+    for (let a = 0; a < 8; a++) {
+      const [ox, oy] = DIR_OFFSETS[a];
+      if (!this._inBounds(ox, oy)) continue;
+      let score = 0;
+      if (target) score -= cheb(target.dx - ox, target.dy - oy) * (this.hungry ? 1 : P.satedFoodWeight);
+      if (preds.length > 0) {
+        score -= P.threatWeight * threat(ox, oy);
+        let cover = 0;
+        for (const h of herbs) if (cheb(h.dx - ox, h.dy - oy) <= P.coverRadius) cover++;
+        score += P.coverWeight * Math.min(cover, 5);
+      }
+      score += Math.random() * 1e-3; // break ties
+      if (score > bestScore) { bestScore = score; best = a; }
+    }
+    return best >= 0 ? best : this._exploreAction();
   }
 
   potential() {

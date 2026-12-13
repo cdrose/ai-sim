@@ -59,6 +59,26 @@ export class Brain {
     return await this.model.fit(states, targets, { epochs: 1, verbose: 0 });
   }
 
+  // Weights as plain JSON ({ shape, values } per tensor), loadable in the
+  // browser or in Node without a file-system model handler.
+  exportWeights() {
+    return {
+      gridSize: this.gridSize, numChannels: this.numChannels, numActions: this.numActions,
+      weights: this.model.getWeights().map(w => ({ shape: w.shape, values: Array.from(w.dataSync()) })),
+    };
+  }
+
+  importWeights(json) {
+    if (json.gridSize !== this.gridSize || json.numChannels !== this.numChannels ||
+        json.numActions !== this.numActions) {
+      throw new Error('Saved weights do not match this network\'s input/output shape');
+    }
+    const tensors = json.weights.map(w => tf.tensor(w.values, w.shape));
+    this.model.setWeights(tensors);
+    tensors.forEach(t => t.dispose());
+    this.syncTargetModel();
+  }
+
   dispose() {
     this.model.dispose();
     this.targetModel.dispose();
