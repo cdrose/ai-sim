@@ -16,6 +16,8 @@
 //   --eval-eps F        exploration during evaluation      (default 0)
 //   --herb-params JSON  override Herbivore.expertParams, e.g. '{"threatWeight":2}'
 //   --pred-params JSON  override Predator.expertParams
+//   --herb-rewards JSON override HERB_REWARDS, e.g. '{"flock":0,"crowd":0}'
+//   --pred-rewards JSON override PRED_REWARDS
 //   --save              save trained weights to runs/models/NAME.<herb|pred>.json
 //   --load-herb FILE    start the herbivore network from saved weights
 //   --load-pred FILE    start the predator network from saved weights
@@ -50,6 +52,8 @@ const { values: opt } = parseArgs({
     'eval-eps': { type: 'string', default: '0' },
     'herb-params': { type: 'string' },
     'pred-params': { type: 'string' },
+    'herb-rewards': { type: 'string' },
+    'pred-rewards': { type: 'string' },
     save: { type: 'boolean', default: false },
     'load-herb': { type: 'string' },
     'load-pred': { type: 'string' },
@@ -137,12 +141,14 @@ console.warn = (...a) => { if (!String(a[0]).includes('TensorFlow.js in Node.js'
 
 const { World } = await import('../src/world/World.js');
 const { Simulation } = await import('../src/sim/Simulation.js');
-const { Herbivore } = await import('../src/creatures/Herbivore.js');
-const { Predator } = await import('../src/creatures/Predator.js');
+const { Herbivore, HERB_REWARDS } = await import('../src/creatures/Herbivore.js');
+const { Predator, PRED_REWARDS } = await import('../src/creatures/Predator.js');
 const { getPreset, applyWorldPreset } = await import('../src/sim/presets.js');
 
 if (opt['herb-params']) Object.assign(Herbivore.expertParams, JSON.parse(opt['herb-params']));
 if (opt['pred-params']) Object.assign(Predator.expertParams, JSON.parse(opt['pred-params']));
+if (opt['herb-rewards']) Object.assign(HERB_REWARDS, JSON.parse(opt['herb-rewards']));
+if (opt['pred-rewards']) Object.assign(PRED_REWARDS, JSON.parse(opt['pred-rewards']));
 const preset = getPreset(opt.preset);
 const world = new World(gridW, gridH, 10);
 applyWorldPreset(world, preset);
@@ -271,6 +277,8 @@ const mean = (sel) => {
 const summary = {
   name, preset: opt.preset, herb: opt.herb, pred: opt.pred, seed: opt.seed ?? null,
   trainMinutes: trainSec / 60, evalMinutes: evalSec / 60,
+  herbRewards: opt['herb-rewards'] ? JSON.parse(opt['herb-rewards']) : undefined,
+  predRewards: opt['pred-rewards'] ? JSON.parse(opt['pred-rewards']) : undefined,
   summarised: evalWindows.length ? 'eval' : 'last quarter', lastWindows: tail.length,
   herbPopulation: mean(r => r.herb.population),
   herbEnergy: mean(r => r.herb.meanEnergy),

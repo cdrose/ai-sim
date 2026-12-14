@@ -86,9 +86,9 @@ describe('Herbivore.computeReward', () => {
     expect(world.getTile(5, 5).food).toBe(1);
   });
 
-  test('predator nearby incurs negative reward', () => {
+  test('a nearby predator gives no direct reward (only death is penalised)', () => {
     const h = makeHerbivore(makeWorld({ predatorNearby: true }), 50);
-    expect(h.computeReward()).toBeLessThan(0);
+    expect(h.computeReward()).toBeCloseTo(0, 5);
   });
 
   test('no food and no predator yields zero reward', () => {

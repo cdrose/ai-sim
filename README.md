@@ -5,8 +5,8 @@ A browser-based 2D world simulation demonstrating **client-side AI inference and
 ## What it does
 
 Two species of creatures live in a tile-based world rendered on Canvas 2D:
-- 🌿 **Herbivores** — seek food, flock with each other, flee predators
-- 🦊 **Predators** — hunt herbivores, hold territory
+- 🌿 **Herbivores** — learn to find food and survive predators
+- 🦊 **Predators** — learn to hunt herbivores
 
 Each species shares a **CNN brain** (TensorFlow.js) trained in-browser via **Deep Q-Network (DQN)**. Creatures perceive a 13×13 tile grid around them and learn which of 8 moves (N, NE, E, SE, S, SW, W, NW) maximise their rewards.
 

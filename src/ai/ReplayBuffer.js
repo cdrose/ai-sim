@@ -4,7 +4,7 @@
 // pool safely keep references to experiences the main buffer has evicted.
 
 // Minimum |reward| for an experience to count as a rare event (eating, a kill,
-// a death) and enter the priority pool. Per-step shaping and flocking rewards
+// a death) and enter the priority pool. Per-step shaping rewards
 // are well below this, so the pool holds only the sparse signals.
 const PRIORITY_THRESHOLD = 0.5;
 // Priority pool capped at this fraction of the main buffer.

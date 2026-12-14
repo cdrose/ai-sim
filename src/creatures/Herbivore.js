@@ -11,9 +11,6 @@ const HUNGRY_FRAC = 0.85;              // eats (and seeks food) below this energ
 export const HERB_REWARDS = {
   eat: 0.5,            // × hungerFactor (1 when full … 2 when starving) → 0.5–1.0
   death: -1.0,         // terminal: starved or eaten
-  predatorNear: -0.2,  // a predator within 5 tiles
-  flock: 0.02,         // 1–5 herbivores within 5 tiles
-  crowd: -0.02,        // 6+ herbivores within 5 tiles
   danger: -0.2,
   water: -0.1,
   // Potential Φ = shapingK × (shapingReach − distance to nearest visible food), when hungry.
@@ -162,13 +159,6 @@ export class Herbivore extends Creature {
         `HERB ate food  +${(R.eat * hungerFactor).toFixed(2)}  ` +
         `energy:${this.energy.toFixed(0)}  tile:(${this.tileX},${this.tileY})`);
     }
-
-    const nearby = this.world.getCreaturesNear(this.pos.x, this.pos.y, 50);
-    const sameSpecies = nearby.filter(c => c !== this && c.type === 'herbivore' && c.alive);
-    if (sameSpecies.length > 0 && sameSpecies.length < 6) reward += R.flock;
-    if (sameSpecies.length >= 6) reward += R.crowd;
-
-    if (nearby.some(c => c.type === 'predator' && c.alive)) reward += R.predatorNear;
 
     if (tile && tile.type === 2) reward += R.danger;
     if (tile && tile.type === 1) reward += R.water;

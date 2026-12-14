@@ -118,7 +118,7 @@ describe('Predator rewards', () => {
     for (let i = 0; i < 50 && h.alive; i++) reward = p.computeReward(); // attack is probabilistic
     expect(h.alive).toBe(false);
     expect(h.deathCause).toBe('eaten');
-    expect(reward).toBeGreaterThanOrEqual(PRED_REWARDS.kill + PRED_REWARDS.crowd * 0);
+    expect(reward).toBeGreaterThanOrEqual(PRED_REWARDS.kill);
     expect(h.agent.transitions.at(-1).done).toBe(true);
   });
 

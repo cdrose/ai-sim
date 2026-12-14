@@ -80,23 +80,23 @@ Eats/min above about 6 is not better in itself: food eaten near full energy is p
 
 Can each species learn its basic survival skill as well as the expert, in frozen evaluation?
 
-- [ ] **Foraging.** Herbivore DQN vs expert predators, preset `default`. Gate: herbivore starved/min within the expert's spread (expert 0.19 ± 0.06). *2026-12-14: fails, 0.42 at ε = 0 (heuristic level).*
+- [ ] **Foraging.** Herbivore DQN vs expert predators, preset `default`. Gate: herbivore starved/min within the expert's spread (expert 0.19 ± 0.06). *2026-12-14: fails, 0.42 at ε = 0 (heuristic level); after experiments 1–2, 0.26 ± 0.06.*
 - [ ] **Foraging under scarcity.** Same, preset `scarce`. Gate: starved/min within the expert's spread (expert 0.60 ± 0.11).
-- [ ] **Hunting.** Predator DQN vs expert herbivores, preset `default`. Gate: at least 90% of the expert's kills/min (expert 2.55), starved/min ≤ 0.05. *2026-12-14: fails, 0.86 kills/min (below the heuristic's 2.07).*
+- [ ] **Hunting.** Predator DQN vs expert herbivores, preset `default`. Gate: at least 90% of the expert's kills/min (expert 2.55), starved/min ≤ 0.05. *2026-12-14: fails, 0.86 kills/min (below the heuristic's 2.07); after experiments 1–2, 1.55 ± 0.20.*
 - [ ] **Joint training.** Both species DQN, preset `default`. Gate: no collapse over 120 sim-minutes; each species stays above its heuristic baseline throughout.
 - [ ] **Robustness.** Policies trained on `default` and evaluated on `abundant` and `crowded` stay above the heuristic baseline.
 
 **Next experiments**, one at a time, in this order. Each is re-evaluated against the gates above:
 
 1. [x] **Discount horizon.** *Done 2026-12-14: kept. Predators improved (0.86 → 1.34 kills/min); herbivores showed no clear change. See the results log.* γ = 0.95 per *decision*, so the effective horizon is about 20 decisions: about 3.6 s for a predator (0.18 s per move) and about 10 s for a herbivore. Starvation, about 60–100 s away, is invisible to both, and searching for prey that isn't in view is barely worth anything. Fix: discount per second instead, γ_decision = γ_sec^moveDuration, with a horizon of about 30–60 s. This also keeps the horizon in seconds when a preset changes speeds.
-2. [ ] **Remove direct behaviour rewards** (see the hygiene list below). The predator `crowd` penalty fires whenever respawns place predators together.
+2. [x] **Remove direct behaviour rewards** (see the hygiene list below). The predator `crowd` penalty fires whenever respawns place predators together. *Done 2026-12-14: removed. Both species slightly better (inside the spread), with five fewer rules. See the results log.*
 3. [ ] **Greedy loops.** If ε = 0 is still worse than ε = 0.05 after 1–2, check for oscillation when nothing is in view. Fix in the environment or observation rather than with a rule; memory ideas are in the backlog.
-4. [ ] **Predation noise in foraging.** Measure foraging learning with `random` predators, to separate foraging skill from deaths that no behaviour can avoid.
+4. [x] **Predation noise in foraging.** Measure foraging learning with `random` predators, to separate foraging skill from deaths that no behaviour can avoid. *Done 2026-12-14: predation noise is not the cause. With almost no predation, DQN herbivores still starve twice as often as the heuristic (0.27 vs 0.12/min). Foraging learning itself is weak.*
 
 Learning-environment hygiene. Each item is decided (keep, change or remove) with a run that shows the effect:
 
 - [ ] Terrain rewards: water and danger tiles only change rewards and have no physical effect. Either give them an effect or remove the penalties.
-- [ ] Direct behaviour rewards (`flock`, `crowd`, `predatorNear`, predator `crowd`, `missedAttack`): these script behaviour and change which behaviour is best (principle 1). Remove each one unless a run shows learning fails without it.
+- [x] Direct behaviour rewards (`flock`, `crowd`, `predatorNear`, predator `crowd`, `missedAttack`): these script behaviour and change which behaviour is best (principle 1). Remove each one unless a run shows learning fails without it. *Removed 2026-12-14 (experiment 2).*
 - [ ] ε schedule: ε decays per batch, so the schedule depends on the training rate. Consider decaying per transition or per sim-minute.
 - [ ] Browser training rate: the browser trains once per frame, the headless runner once per 4 transitions. Match them, or document the difference.
 - [ ] Browser can load trained weights (`runs/models/*.json`), so it starts from trained brains.
@@ -140,6 +140,8 @@ Requires that a lone predator rarely succeeds but a coordinated pair does: for e
 
 Every rule in the simulation, so complexity stays visible. **Candidate** marks rules to test for removal or replacement under the design principles.
 
+Removed so far: direct behaviour rewards (flock, crowd, predator nearby, predator crowd, missed attack), 2026-12-14, experiment 2.
+
 **World**
 
 | rule | values | why |
@@ -167,7 +169,6 @@ Every rule in the simulation, so complexity stays visible. **Candidate** marks r
 | Predator kills | +1.0 | survival event |
 | Death | −1.0, ends the episode | survival event |
 | Distance-to-nearest-food/prey shaping | potential-based, 0.05 per tile | speeds learning without changing the best policy |
-| Flock +0.02, crowd −0.02, predator nearby −0.2, predator crowd −0.05, missed attack −0.05 | per step | **candidate**: rewards behaviour directly |
 | Water −0.1, danger −0.2 | per step | **candidate**: penalty with no physical cause |
 
 ---
@@ -208,6 +209,49 @@ Not scheduled. Move an item into a stage only when that stage needs it.
 
 Newest first. Benchmarks are mean ± half-range over seeds, 20 sim-minutes unless stated. The runner records the
 mean of the last quarter of the windows, or the evaluation windows when there is an evaluation phase.
+
+### 2026-12-14: Experiment 2 (no direct behaviour rewards) and the foraging diagnostic
+
+Experiment 2 trained with `flock`, `crowd`, `predatorNear`, predator `crowd` and `missedAttack` set to 0
+(`--herb-rewards` / `--pred-rewards`); everything else as in experiment 1, same training seeds (11, 12).
+The diagnostic trained a herbivore with the experiment 1 rewards against `random` predators (seed 11),
+so that almost no deaths are predation. All frozen evaluations at ε = 0 on seeds 21–23, 10 sim-minutes.
+Runs: `R-default-herbdqn`, `R-default-preddqn`, `D-default-herbdqn-randpred`; evaluations `rev*`, `rep*`,
+`dev*`, `devx*`, `gevr*`; references `refrp*`.
+
+Experiment 2, vs expert opponents:
+
+| test | experiment 1 | no direct rewards | heuristic | expert |
+|---|---|---|---|---|
+| herbivore starved/min | 0.35 ± 0.09 | 0.26 ± 0.06 | 0.29 | 0.17 |
+| herbivore eaten/min | 1.31 ± 0.04 | 1.26 ± 0.01 | | |
+| predator kills/min | 1.34 ± 0.32 | 1.55 ± 0.20 | 2.07 | 2.65 |
+| predator starved/min | 0.20 ± 0.07 | 0.13 ± 0.05 | 0.05 | 0.00 |
+
+Foraging diagnostic, herbivores vs `random` predators (eaten/min ≤ 0.09 for every policy):
+
+| herbivore | eats/min | starved/min | lifespan |
+|---|---|---|---|
+| random | 1.18 ± 0.28 | 1.32 ± 0.07 | 37 s |
+| DQN trained vs expert predators (exp. 1) | 5.38 ± 0.32 | 0.32 ± 0.08 | 130 s |
+| DQN trained vs random predators | 5.72 ± 0.58 | 0.27 ± 0.12 | 154 s |
+| heuristic | 6.81 ± 0.16 | **0.12 ± 0.02** | 160 s |
+| expert | 7.84 ± 0.05 | 0.17 ± 0.01 | 239 s |
+
+The herbivore trained vs random predators scores 0.31 ± 0.09 starved/min when evaluated vs expert predators.
+
+Findings:
+
+- **Direct rewards removed.** Both species moved the right way, but inside the spread. The rules did not help
+  learning, so they go (principles 1 and 3).
+- **Predation noise is not what holds foraging back.** With almost no predation, the DQN herbivore still
+  starves more than twice as often as the heuristic, which just walks to the nearest visible food when hungry.
+  Training without predators hardly helped (0.27 vs 0.32). The weakness is in foraging learning itself.
+- **Expert vs heuristic.** Against random predators the heuristic forages slightly better than the expert
+  (0.12 vs 0.17 starved/min); the expert's threat terms cost it a little when there is no real threat.
+  The foraging gate's reference should be the better of the two.
+- **Next:** experiment 3 (greedy loops at ε = 0) and a look at what the herbivore observes: whether its own
+  hunger is visible enough for it to switch between seeking food and not.
 
 ### 2026-12-14: Experiment 1, discount per second (0.975/s) instead of 0.95 per decision
 

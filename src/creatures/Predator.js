@@ -10,9 +10,7 @@ const HUNGRY_FRAC = 0.8;               // hunts (and seeks prey) below this ener
 // merely being near prey, which made shadowing prey worth more than catching it.
 export const PRED_REWARDS = {
   kill: 1.0,
-  missedAttack: -0.05,
   death: -1.0,         // terminal: starved
-  crowd: -0.05,        // more than 2 other predators within 8 tiles
   danger: -0.2,
   // Potential Φ = shapingK × (shapingReach − distance to nearest visible prey), when hungry.
   shapingK: 0.05,
@@ -145,15 +143,10 @@ export class Predator extends Creature {
           this.energy = Math.min(this.maxEnergy, this.energy + 80);
           reward += R.kill;
         } else {
-          reward += R.missedAttack;
           this._cooldownLeft = this.attackCooldown;
         }
       }
     }
-
-    const otherPreds = this.world.getCreaturesNear(this.pos.x, this.pos.y, 80)
-      .filter(c => c !== this && c.type === 'predator' && c.alive);
-    if (otherPreds.length > 2) reward += R.crowd;
 
     const tile = this.world.getTile(this.tileX, this.tileY);
     if (tile && tile.type === 2) reward += R.danger;
