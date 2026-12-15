@@ -98,7 +98,7 @@ describe('Herbivore.computeReward', () => {
 
   test('eating outweighs any single step of shaping', () => {
     const maxShapingStep = HERB_REWARDS.shapingK * Math.SQRT2; // one diagonal step closer
-    expect(HERB_REWARDS.eat).toBeGreaterThan(5 * maxShapingStep);
+    expect(HERB_REWARDS.eat).toBeGreaterThan(maxShapingStep);
   });
 });
 

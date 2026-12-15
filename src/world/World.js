@@ -187,6 +187,7 @@ export class World {
 
   // Returns the creature's local view as a flat Float32Array in HWC order
   // (gridSize × gridSize × numChannels), centred on (tileX, tileY).
+  // Channel 5 (when numChannels ≥ 6) marks the tile straight ahead, options.heading = [dx, dy].
   getLocalGrid(tileX, tileY, gridSize, numChannels = 5, options = {}) {
     const half = Math.floor(gridSize / 2);
     const data = new Float32Array(gridSize * gridSize * numChannels);
@@ -230,6 +231,11 @@ export class World {
 
         if (numChannels >= 5) data[base + 4] = energyFraction;
       }
+    }
+
+    if (numChannels >= 6 && options.heading) {
+      const [hx, hy] = options.heading;
+      data[((half + hy) * gridSize + (half + hx)) * numChannels + 5] = 1;
     }
 
     return data;

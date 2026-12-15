@@ -7,14 +7,16 @@ const VIEW_RADIUS = Math.floor(VIEW / 2);
 const HUNGRY_FRAC = 0.85;              // eats (and seeks food) below this energy fraction
 
 // Reward scale. Rewards are not clipped, so these are the values the learner sees.
-// Eating is the main signal; everything per-step is an order of magnitude smaller.
+// Eating is the main signal. Shaping is potential-based, so it roughly cancels over an
+// approach-and-eat and doesn't change the best policy; 0.2 per tile (raised from 0.05
+// on 2026-12-15) makes a step toward food clearly better than a step away.
 export const HERB_REWARDS = {
   eat: 0.5,            // × hungerFactor (1 when full … 2 when starving) → 0.5–1.0
   death: -1.0,         // terminal: starved or eaten
   danger: -0.2,
   water: -0.1,
   // Potential Φ = shapingK × (shapingReach − distance to nearest visible food), when hungry.
-  shapingK: 0.05,
+  shapingK: 0.2,       // predators still use 0.05 (not yet tested higher)
   shapingReach: 9,     // > max distance inside the view (6√2 ≈ 8.5), so Φ > 0 whenever food is visible
 };
 
@@ -23,7 +25,7 @@ export class Herbivore extends Creature {
   // can be chosen before any model is built. Assign to replace it.
   static _agent = null;
   static get agent() {
-    return (this._agent ??= new DQNAgent({ gridSize: VIEW, numChannels: 5, numActions: 8, bufferSize: 20000 }));
+    return (this._agent ??= new DQNAgent({ gridSize: VIEW, numChannels: this.observeHeading ? 6 : 5, numActions: 8, bufferSize: 20000 }));
   }
   static set agent(a) { this._agent = a; }
 
@@ -42,11 +44,7 @@ export class Herbivore extends Creature {
     this.deathPenalty = HERB_REWARDS.death;
   }
 
-  getState() {
-    return this.world.getLocalGrid(this.tileX, this.tileY, VIEW, 5, {
-      energyFraction: this.energy / this.maxEnergy,
-    });
-  }
+  getState() { return this._observe(VIEW); }
 
   get hungry() { return this.energy < this.maxEnergy * HUNGRY_FRAC; }
 

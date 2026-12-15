@@ -90,10 +90,10 @@ describe('Creature.think ordering', () => {
 
     const t = h.agent.transitions[0];
     // eat reward, minus the shaping potential given back now the food is gone:
-    // γ·Φ(s') − Φ(s) = 0 − 0.05·(9 − 1)
+    // γ·Φ(s') − Φ(s) = 0 − shapingK·(9 − 1). (The approach steps collected that
+    // potential, so this can be negative: potential-based shaping telescopes.)
     const eat = HERB_REWARDS.eat * (2 - (h.energy - 30) / h.maxEnergy);
     expect(t.reward).toBeCloseTo(eat - HERB_REWARDS.shapingK * (HERB_REWARDS.shapingReach - 1), 2);
-    expect(t.reward).toBeGreaterThan(0);
     const centre = (6 * 13 + 6) * 5; // centre cell of the 13×13×5 view
     expect(t.nextState[centre + 1]).toBe(0); // food channel empty under the creature
     expect(world.getTile(10, 11).food).toBe(0);

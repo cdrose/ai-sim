@@ -12,7 +12,15 @@ export function actionToward(dx, dy) {
 // Chebyshev distance: tiles to walk when diagonal moves cost the same as straight ones.
 export const cheb = (dx, dy) => Math.max(Math.abs(dx), Math.abs(dy));
 
+// Number of 45° steps between two direction indices (0 = straight on, 4 = reverse).
+export const turnSteps = (a, b) => { const d = Math.abs(a - b) % 8; return Math.min(d, 8 - d); };
+
 export class Creature {
+  // When true, the creature's observation gets a sixth channel marking the tile
+  // straight ahead (its last move's direction). Set per species before the
+  // species' agent is first created, since it changes the network's input.
+  static observeHeading = false;
+
   constructor(x, y, world) {
     this.world = world;
     // Logical tile position (integer grid coords)
@@ -30,6 +38,9 @@ export class Creature {
     this.isMoving = false;
     this.moveProgress = 0;
     this.moveDuration = 0.25; // seconds per tile; overridden by subclass
+    this.turnTime = 0;        // extra seconds per 45° of change from the last move's direction (0 = off)
+    this._moveDir = -1;       // direction index of the last move, -1 before the first
+    this._stepDuration = this.moveDuration; // duration of the current (or just-finished) move
     // Unit direction of last/current move — reserved for future momentum reward
     this.velX = 0;
     this.velY = 0;
@@ -51,9 +62,15 @@ export class Creature {
   // Direction indicator for renderer — angle of last move in radians
   get facing() { return Math.atan2(this.velY, this.velX); }
 
-  getState() {
-    return this.world.getLocalGrid(this.tileX, this.tileY, 7, 5, {
+  getState() { return this._observe(7); }
+
+  // The local view: 5 channels (terrain, food, herbivores, predators, own energy),
+  // plus the heading channel when the species observes it.
+  _observe(view) {
+    const heading = this.constructor.observeHeading;
+    return this.world.getLocalGrid(this.tileX, this.tileY, view, heading ? 6 : 5, {
       energyFraction: this.energy / this.maxEnergy,
+      heading: heading && this._moveDir >= 0 ? DIR_OFFSETS[this._moveDir] : null,
     });
   }
 
@@ -62,7 +79,11 @@ export class Creature {
     const tx = this.tileX + dx;
     const ty = this.tileY + dy;
 
+    this._stepDuration = this.moveDuration;
     if (tx >= 0 && tx < this.world.gridW && ty >= 0 && ty < this.world.gridH) {
+      // Turning costs time: momentum makes changing direction slower than carrying on.
+      if (this._moveDir >= 0) this._stepDuration += this.turnTime * turnSteps(this._moveDir, action);
+      this._moveDir = action;
       this.targetTileX = tx;
       this.targetTileY = ty;
       const len = Math.hypot(dx, dy);
@@ -91,7 +112,7 @@ export class Creature {
 
     if (!this.isMoving) return;
 
-    this.moveProgress += dt / this.moveDuration;
+    this.moveProgress += dt / this._stepDuration;
     if (this.moveProgress >= 1.0) {
       this.tileX = this.targetTileX;
       this.tileY = this.targetTileY;
@@ -150,7 +171,7 @@ export class Creature {
 
     if (this.lastState !== null && agent) {
       // One decision spans one move, so discount over the move's duration.
-      const discount = agent.discountFor(this.moveDuration);
+      const discount = agent.discountFor(this._stepDuration);
       const shaping = discount * potential - this._lastPotential;
       agent.remember(this.lastState, this.lastAction, eventReward + shaping, state, false, discount);
     }

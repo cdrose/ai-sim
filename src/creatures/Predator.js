@@ -22,7 +22,7 @@ export class Predator extends Creature {
   // can be chosen before any model is built. Assign to replace it.
   static _agent = null;
   static get agent() {
-    return (this._agent ??= new DQNAgent({ gridSize: VIEW, numChannels: 5, numActions: 8, bufferSize: 10000 }));
+    return (this._agent ??= new DQNAgent({ gridSize: VIEW, numChannels: this.observeHeading ? 6 : 5, numActions: 8, bufferSize: 10000 }));
   }
   static set agent(a) { this._agent = a; }
 
@@ -42,11 +42,7 @@ export class Predator extends Creature {
     this.deathPenalty = PRED_REWARDS.death;
   }
 
-  getState() {
-    return this.world.getLocalGrid(this.tileX, this.tileY, VIEW, 5, {
-      energyFraction: this.energy / this.maxEnergy,
-    });
-  }
+  getState() { return this._observe(VIEW); }
 
   get hungry() { return this.energy < this.maxEnergy * HUNGRY_FRAC; }
 

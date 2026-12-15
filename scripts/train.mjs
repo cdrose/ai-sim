@@ -18,6 +18,10 @@
 //   --pred-params JSON  override Predator.expertParams
 //   --herb-rewards JSON override HERB_REWARDS, e.g. '{"flock":0,"crowd":0}'
 //   --pred-rewards JSON override PRED_REWARDS
+//   --herb-set JSON     set herbivore properties at spawn, e.g. '{"turnTime":0.1}'
+//   --pred-set JSON     set predator properties at spawn
+//   --heading           both species observe their heading (a 6th input channel)
+//   --probe             record herbivore decision stats (see scripts/probe.mjs)
 //   --save              save trained weights to runs/models/NAME.<herb|pred>.json
 //   --load-herb FILE    start the herbivore network from saved weights
 //   --load-pred FILE    start the predator network from saved weights
@@ -54,7 +58,11 @@ const { values: opt } = parseArgs({
     'pred-params': { type: 'string' },
     'herb-rewards': { type: 'string' },
     'pred-rewards': { type: 'string' },
+    'herb-set': { type: 'string' },
+    'pred-set': { type: 'string' },
+    heading: { type: 'boolean', default: false },
     save: { type: 'boolean', default: false },
+    probe: { type: 'boolean', default: false },
     'load-herb': { type: 'string' },
     'load-pred': { type: 'string' },
     window: { type: 'string', default: '60' },
@@ -149,12 +157,22 @@ if (opt['herb-params']) Object.assign(Herbivore.expertParams, JSON.parse(opt['he
 if (opt['pred-params']) Object.assign(Predator.expertParams, JSON.parse(opt['pred-params']));
 if (opt['herb-rewards']) Object.assign(HERB_REWARDS, JSON.parse(opt['herb-rewards']));
 if (opt['pred-rewards']) Object.assign(PRED_REWARDS, JSON.parse(opt['pred-rewards']));
+if (opt.heading) Herbivore.observeHeading = Predator.observeHeading = true; // before agents exist
 const preset = getPreset(opt.preset);
 const world = new World(gridW, gridH, 10);
 applyWorldPreset(world, preset);
 world.init();
+const presetCreatures = preset.sim?.creatures ?? {};
+const simConfig = {
+  ...preset.sim,
+  creatures: {
+    ...presetCreatures,
+    herbivore: { ...presetCreatures.herbivore, ...(opt['herb-set'] ? JSON.parse(opt['herb-set']) : {}) },
+    predator: { ...presetCreatures.predator, ...(opt['pred-set'] ? JSON.parse(opt['pred-set']) : {}) },
+  },
+};
 const sim = new Simulation(world, {
-  policy: { herbivore: opt.herb, predator: opt.pred }, config: preset.sim,
+  policy: { herbivore: opt.herb, predator: opt.pred }, config: simConfig,
 });
 
 const agents = [];
@@ -178,6 +196,7 @@ for (const [key, agent] of agents) {
     t.n++; t.loss += s.loss; t.qSpread += s.qSpreadMean;
   };
 }
+const probe = opt.probe ? (await import('./probe.mjs')).attachHerbProbe(Herbivore) : null;
 sim.populate();
 
 const name = opt.name ?? `${opt.preset}-${opt.herb}-${opt.pred}-${opt.minutes}m` +
@@ -223,6 +242,7 @@ while (sim.time < totalSec - 1e-9) {
       agent.epsilon = agent.epsilonMin = Number(opt['eval-eps']);
     }
     sim.metrics.reset();
+    probe?.reset();
     console.log(`-- evaluation: training frozen, ε = ${opt['eval-eps']} --`);
   }
 
@@ -279,6 +299,9 @@ const summary = {
   trainMinutes: trainSec / 60, evalMinutes: evalSec / 60,
   herbRewards: opt['herb-rewards'] ? JSON.parse(opt['herb-rewards']) : undefined,
   predRewards: opt['pred-rewards'] ? JSON.parse(opt['pred-rewards']) : undefined,
+  herbSet: opt['herb-set'] ? JSON.parse(opt['herb-set']) : undefined,
+  predSet: opt['pred-set'] ? JSON.parse(opt['pred-set']) : undefined,
+  heading: opt.heading || undefined,
   summarised: evalWindows.length ? 'eval' : 'last quarter', lastWindows: tail.length,
   herbPopulation: mean(r => r.herb.population),
   herbEnergy: mean(r => r.herb.meanEnergy),
@@ -291,6 +314,7 @@ const summary = {
   predKillsPerMin: mean(r => r.pred.killsPerMin),
   predEnergy: mean(r => r.pred.meanEnergy),
   predStarvedPerMin: mean(r => r.pred.starvedPerMin),
+  probe: probe?.summary(),
   wallSeconds: (performance.now() - wallStart) / 1000,
 };
 if (phase === 'train') saveWeights();
@@ -299,3 +323,8 @@ console.log(`\n${summary.summarised} (${tail.length} window(s)): herb eat/min ${
   `starve/min ${f(summary.herbStarvedPerMin, 3)}, eaten/min ${f(summary.herbEatenPerMin, 3)}, ` +
   `life ${f(summary.herbLifespan, 1)}s | pred kill/min ${f(summary.predKillsPerMin)}, ` +
   `starve/min ${f(summary.predStarvedPerMin, 3)} | wall ${f(summary.wallSeconds, 0)}s`);
+if (summary.probe) {
+  console.log('herbivore probe: ' + Object.entries(summary.probe)
+    .filter(([k]) => k !== 'byCase')
+    .map(([k, v]) => `${k} ${k === 'decisions' ? v : f(v, 3)}`).join(', '));
+}
