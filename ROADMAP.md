@@ -81,10 +81,10 @@ Eats/min above about 6 is not better in itself: food eaten near full energy is p
 Can each species learn its basic survival skill as well as the expert, in frozen evaluation?
 
 - [x] **Foraging.** Herbivore DQN vs expert predators, preset `default`. Gate: herbivore starved/min within the expert's spread (expert 0.19 ± 0.06). *2026-12-14: fails, 0.42 at ε = 0 (heuristic level); after experiments 1–2, 0.26 ± 0.06. 2026-12-15: passes with stronger food shaping (experiment 6): 0.20 ± 0.03 on both training seeds.*
-- [ ] **Foraging under scarcity.** Same, preset `scarce`. Gate: starved/min within the expert's spread (expert 0.60 ± 0.11).
+- [x] **Foraging under scarcity.** Same, preset `scarce`. Gate: starved/min within the expert's spread (expert 0.60 ± 0.11). *2026-12-15: passes. Herbivores trained on `default` score 0.57 / 0.61 on `scarce`; trained on `scarce` itself, 0.57 / 0.76 (one seed fails). The heuristic (0.64) is also inside the spread, so this gate is weak.*
 - [ ] **Hunting.** Predator DQN vs expert herbivores, preset `default`. Gate: at least 90% of the expert's kills/min (expert 2.55), starved/min ≤ 0.05. *2026-12-14: fails, 0.86 kills/min (below the heuristic's 2.07); after experiments 1–2, 1.55 ± 0.20.*
 - [ ] **Joint training.** Both species DQN, preset `default`. Gate: no collapse over 120 sim-minutes; each species stays above its heuristic baseline throughout.
-- [ ] **Robustness.** Policies trained on `default` and evaluated on `abundant` and `crowded` stay above the heuristic baseline.
+- [ ] **Robustness.** Policies trained on `default` and evaluated on `abundant` and `crowded` stay above the heuristic baseline. *2026-12-15: herbivores pass (abundant 0.04 / 0.08 starved/min, a tie with the heuristic's 0.05; crowded 0.53 / 0.50, better than the heuristic's 0.58). Predators not checked until hunting passes.*
 
 **Next experiments**, one at a time, in this order. Each is re-evaluated against the gates above:
 
@@ -95,8 +95,9 @@ Can each species learn its basic survival skill as well as the expert, in frozen
 6. [x] **Stronger food shaping.** The shaping step (0.05 per tile, so about 0.1 between a step toward food and a step away) is the main thing separating good moves from bad, and it's about the size of the TD noise. Shaping on the *nearest* food also breaks near-ties consistently: stepping toward the nearest food keeps it the nearest, so a stronger term should make the herbivore commit to a target instead of switching. Potential-based shaping doesn't change which policy is best, so raising `shapingK` (say to 0.2) is a learning aid, not a rule. Compare on two training seeds. *Done 2026-12-15: kept, herbivore `shapingK` is now 0.2. Starved/min 0.26 / 0.38 → 0.20 / 0.20 on the two seeds (inside the expert's spread), and target switches fell 2–3×. See the results log.*
 7. [x] **Heading input.** A sixth view channel marks the tile in the direction of the last move, so a policy can learn to keep going. *Done 2026-12-15: no clear effect (one seed better, one worse); reversals halved. Kept as an option (`--heading`, off by default).*
 8. [x] **Turning costs time** (with the heading input): each 45° of change from the last move adds `turnTime` seconds, a physical reason to commit. *Done 2026-12-15: with 0.1 s the DQN herbivore starves more (0.43 vs the heuristic's 0.32 under the same rule) and doesn't exploit it. Kept as an option (`turnTime`, 0 by default); it may matter again for evasion.*
-9. [ ] **Stronger prey shaping for predators.** Same change for `PRED_REWARDS.shapingK` (0.05 → 0.2); hunting is the gate still furthest off. Two training seeds.
-10. [ ] **Foraging under scarcity** with the new shaping: evaluate the `scarce` gate.
+9. [x] **Stronger prey shaping for predators.** Same change for `PRED_REWARDS.shapingK` (0.05 → 0.2); hunting is the gate still furthest off. Two training seeds. *Done 2026-12-15: rejected. Kills/min fell from 1.55 / 1.17 to 0.28 / 0.74 and predators starve. Kept at 0.05. See the results log.*
+10. [x] **Foraging under scarcity** with the new shaping: evaluate the `scarce` gate. *Done 2026-12-15: passes (see the gate above).*
+11. [ ] **Hunting diagnosis.** As in experiment 3 for herbivores, before another fix: probe the frozen predator for how often a hungry predator with prey in view steps closer to it, how often it switches targets, and where kills come from. Check whether stronger shaping failed because prey movement changes the potential regardless of what the predator does.
 
 Training seeds differ a lot (two identical herbivore runs: 0.26 and 0.38 starved/min), so from here every experiment trains on at least two seeds (11 and 13).
 4. [x] **Predation noise in foraging.** Measure foraging learning with `random` predators, to separate foraging skill from deaths that no behaviour can avoid. *Done 2026-12-14: predation noise is not the cause. With almost no predation, DQN herbivores still starve twice as often as the heuristic (0.27 vs 0.12/min). Foraging learning itself is weak.*
@@ -224,6 +225,32 @@ Not scheduled. Move an item into a stage only when that stage needs it.
 
 Newest first. Benchmarks are mean ± half-range over seeds, 20 sim-minutes unless stated. The runner records the
 mean of the last quarter of the windows, or the evaluation windows when there is an evaluation phase.
+
+### 2026-12-15: Experiment 9 (predator shaping, rejected) and the remaining herbivore gates
+
+**Predator shaping 0.2.** Predator DQN vs expert herbivores, `--pred-rewards '{"shapingK":0.2}'`, trained 60 sim-minutes on seeds 12 and 14 (`P-shaping-*`). A fresh baseline on seed 14 (`P-base-s14`) gives a second seed next to experiment 2's `R-default-preddqn` (seed 12). Frozen evaluation, seeds 21–23 (`F-P-*`, `F-R-default-preddqn`):
+
+| | train seed | kills/min | pred starved/min | pred energy |
+|---|---|---|---|---|
+| baseline (0.05) | 12 | 1.55 ± 0.20 | 0.13 ± 0.05 | 0.74 |
+| baseline (0.05) | 14 | 1.17 ± 0.31 | 0.26 ± 0.08 | 0.67 |
+| shaping 0.2 | 12 | 0.28 ± 0.04 | 0.50 ± 0.02 | 0.53 |
+| shaping 0.2 | 14 | 0.74 ± 0.06 | 0.25 ± 0.02 | 0.57 |
+
+Gate: 2.30 kills/min (90% of the expert's 2.55), starved ≤ 0.05. Stronger shaping makes hunting worse on both seeds, so `PRED_REWARDS.shapingK` stays 0.05. Why is still open (experiment 11). One candidate: unlike food, prey moves, so the potential changes whether or not the predator does anything useful, and quadrupling the term quadruples that noise. The baseline also varies a lot by seed (1.55 vs 1.17).
+
+**Foraging under scarcity and robustness** (herbivore starved/min, vs expert predators, seeds 21–23):
+
+| herbivore | `scarce` | `abundant` | `crowded` |
+|---|---|---|---|
+| expert (`refS-*`, `refR-*`) | 0.55 ± 0.04 | 0.06 ± 0.03 | 0.62 ± 0.03 |
+| heuristic | 0.64 ± 0.09 | 0.05 ± 0.03 | 0.58 ± 0.04 |
+| DQN trained on `default`, s11 (`A-shaping-s11`) | 0.57 ± 0.02 | 0.04 ± 0.04 | 0.53 ± 0.03 |
+| DQN trained on `default`, s13 (`A-shaping-s13`) | 0.61 ± 0.05 | 0.08 ± 0.03 | 0.50 ± 0.04 |
+| DQN trained on `scarce`, s11 (`S-scarce-s11`) | 0.76 ± 0.07 | | |
+| DQN trained on `scarce`, s13 (`S-scarce-s13`) | 0.57 ± 0.05 | | |
+
+The herbivore policy trained on `default` transfers: it passes `scarce` and matches or beats the heuristic on `abundant` and `crowded`. Training on `scarce` itself is no better, and one seed is worse, probably because meals, and so learning signal, are rarer. The heuristic sits inside the expert's spread on all three presets, so these gates only rule out broken policies. Later stages need tests that separate the policies more.
 
 ### 2026-12-15: Experiments 6–8: stronger food shaping (kept), heading input and turning time (options only)
 
